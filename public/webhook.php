@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * Telegram Webhook Endpoint.
+ * URL: https://yourdomain.com/.../public/webhook.php
+ */
+
+require_once dirname(__DIR__) . '/bootstrap.php';
+
+use App\Container;
+
+header('Content-Type: application/json; charset=utf-8');
+
+$container = new Container();
+$config = $container->config();
+
+// Verify Telegram secret token header if configured
+$expectedSecret = $config['telegram']['webhook_secret'] ?? '';
+if ($expectedSecret !== '') {
+    $receivedSecret = $_SERVER['HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN'] ?? '';
+    if (!hash_equals($expectedSecret, $receivedSecret)) {
+        http_response_code(403);
+        echo json_encode(['ok' => false, 'error' => 'Forbidden']);
+        exit;
+    }
+}
+
+$rawBody = file_get_contents('php://input');
+if ($rawBody === false || $rawBody === '') {
+    echo json_encode(['ok' => true, 'message' => 'Empty payload']);
+    exit;
+}
+
+$update = json_decode($rawBody, true);
+if (!is_array($update)) {
+    http_response_code(400);
+    echo json_encode(['ok' => false, 'error' => 'Invalid JSON']);
+    exit;
+}
+
+try {
+    $telegram = $container->telegram();
+    $secretary = $container->secretary();
+
+    if (isset($update['callback_query'])) {
+        $cq = $update['callback_query'];
+        $telegram->answerCallbackQuery((string) $cq['id']);
+        $chatId = (int) ($cq['message']['chat']['id'] ?? 0);
+        $userId = (int) ($cq['from']['id'] ?? 0);
+        $data = (string) ($cq['data'] ?? '');
+        if ($chatId > 0 && $userId > 0 && $data !== '') {
+            $reply = $secretary->handleTextMessage(
+                $userId,
+                $chatId,
+                $data,
+                $cq['from']['username'] ?? null,
+                $cq['from']['first_name'] ?? null,
+                $cq['from']['last_name'] ?? null
+            );
+            $telegram->sendMessage($chatId, $reply);
+        }
+    } elseif (isset($update['message']['text'])) {
+        $msg = $update['message'];
+        $chatId = (int) $msg['chat']['id'];
+        $from = $msg['from'] ?? [];
+        $telegramUserId = (int) ($from['id'] ?? $chatId);
+        $text = (string) $msg['text'];
+
+        $reply = $secretary->handleTextMessage(
+            $telegramUserId,
+            $chatId,
+            $text,
+            $from['username'] ?? null,
+            $from['first_name'] ?? null,
+            $from['last_name'] ?? null
+        );
+
+        $telegram->sendMessage($chatId, $reply);
+    }
+
+    echo json_encode(['ok' => true]);
+} catch (Throwable $e) {
+    error_log('[Webhook Error] ' . $e->getMessage());
+    if (!empty($config['app']['debug'])) {
+        http_response_code(500);
+        echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+    } else {
+        // Return 200 to prevent Telegram from retrying malformed updates endlessly
+        echo json_encode(['ok' => true]);
+    }
+}

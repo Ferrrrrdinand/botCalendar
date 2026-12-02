@@ -1,0 +1,556 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use App\NLP\IntentDetector;
+use App\NLP\NlpEngine;
+use App\Repository\ReminderRepository;
+use App\Repository\ScheduleRepository;
+use App\Repository\UserRepository;
+use DateTimeImmutable;
+use DateTimeZone;
+use PDO;
+use Throwable;
+
+/**
+ * Core Personal AI Secretary orchestrator handling Telegram messages and intents.
+ */
+final class SecretaryService
+{
+    private DateTimeZone $timezone;
+
+    public function __construct(
+        private PDO $pdo,
+        private NlpEngine $nlp,
+        private ContextManager $contextManager,
+        private UserRepository $userRepo,
+        private ScheduleRepository $scheduleRepo,
+        private ReminderRepository $reminderRepo,
+        private GoogleCalendarService $googleCalendar,
+        private int $defaultDurationMinutes = 60,
+        private int $defaultReminderMinutes = 15,
+        string $timezone = 'Asia/Jakarta'
+    ) {
+        $this->timezone = new DateTimeZone($timezone);
+    }
+
+    /**
+     * Process an incoming text message from Telegram and return the bot's reply (HTML).
+     */
+    public function handleTextMessage(
+        int $telegramUserId,
+        int $chatId,
+        string $text,
+        ?string $username = null,
+        ?string $firstName = null,
+        ?string $lastName = null
+    ): string {
+        $user = $this->userRepo->findOrCreateByTelegram($telegramUserId, $chatId, $username, $firstName, $lastName);
+        $userId = (int) $user['id'];
+        $now = new DateTimeImmutable('now', $this->timezone);
+
+        // 1. Check if this message is a follow-up to an active conversation context
+        // Unless user explicitly sends a slash command like /help or /today
+        if (!str_starts_with(trim($text), '/')) {
+            $followUp = $this->contextManager->handleFollowUp($userId, $chatId, $text, $now);
+            if ($followUp !== null) {
+                if ($followUp['status'] === 'cancelled' || $followUp['status'] === 'needs_more') {
+                    return (string) $followUp['prompt'];
+                }
+                // Completed! Execute the intent with merged entities
+                return $this->executeIntent($user, $followUp['intent'], $followUp['entities'], $now);
+            }
+        } else {
+            $this->contextManager->clear($userId, $chatId);
+        }
+
+        // 2. Run local Rule-Based NLP Engine
+        $analysis = $this->nlp->analyze($text, $now);
+        $intent = $analysis['intent'];
+        $entities = $analysis['entities'];
+
+        $this->logActivity($userId, $text, $intent, $entities);
+
+        // 3. If CREATE_SCHEDULE or SET_REMINDER is missing date/time/title, start multi-turn context
+        if (in_array($intent, [IntentDetector::CREATE_SCHEDULE, IntentDetector::SET_REMINDER], true)) {
+            $question = $this->contextManager->startContext($userId, $chatId, $intent, $entities, $now);
+            if ($question !== null) {
+                return $question;
+            }
+        }
+
+        return $this->executeIntent($user, $intent, $entities, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function executeIntent(array $user, string $intent, array $entities, DateTimeImmutable $now): string
+    {
+        $userId = (int) $user['id'];
+
+        return match ($intent) {
+            IntentDetector::CREATE_SCHEDULE,
+            IntentDetector::SET_REMINDER => $this->handleCreateSchedule($user, $entities, $intent === IntentDetector::SET_REMINDER),
+            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini'),
+            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok'),
+            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now),
+            IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now),
+            IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities),
+            IntentDetector::UPDATE_SCHEDULE => $this->handleUpdateSchedule($user, $entities),
+            IntentDetector::DELETE_SCHEDULE => $this->handleDeleteSchedule($user, $entities),
+            IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now),
+            IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
+            IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user),
+            default => $this->buildHelpMessage($user['first_name'] ?? null),
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function handleCreateSchedule(array $user, array $entities, bool $isReminderOnly = false): string
+    {
+        $userId = (int) $user['id'];
+        $title = (string) $entities['title'];
+        $date = (string) $entities['event_date'];
+        $startTime = (string) $entities['start_time'];
+        $duration = (int) ($entities['duration_minutes'] ?: ($isReminderOnly ? 15 : $this->defaultDurationMinutes));
+
+        $endTime = $entities['end_time'];
+        if (empty($endTime)) {
+            $startDt = DateTimeImmutable::createFromFormat('H:i:s', $startTime, $this->timezone);
+            $endTime = $startDt ? $startDt->modify("+{$duration} minutes")->format('H:i:s') : $startTime;
+        }
+
+        $reminderMinutes = (int) ($entities['reminder_minutes'] ?? ($isReminderOnly ? 0 : $this->defaultReminderMinutes));
+
+        // Check schedule conflicts
+        $conflicts = $this->scheduleRepo->findConflicts($userId, $date, $startTime, $endTime);
+
+        $scheduleData = [
+            'user_id' => $userId,
+            'title' => $title,
+            'description' => $entities['description'] ?? null,
+            'location' => $entities['location'] ?? null,
+            'event_date' => $date,
+            'start_time' => $startTime,
+            'end_time' => $endTime,
+            'duration_minutes' => $duration,
+            'reminder_minutes' => $reminderMinutes,
+            'sync_status' => !empty($user['google_connected']) ? 'pending_sync' : 'local_only',
+            'status' => 'active',
+        ];
+
+        $scheduleId = $this->scheduleRepo->create($scheduleData);
+
+        // Create reminder record
+        $eventStart = new DateTimeImmutable("{$date} {$startTime}", $this->timezone);
+        $remindAt = $eventStart->modify("-{$reminderMinutes} minutes")->format('Y-m-d H:i:s');
+        $this->reminderRepo->create($scheduleId, $userId, $remindAt);
+
+        // Sync to Google Calendar if connected
+        $syncNote = '';
+        if (!empty($user['google_connected'])) {
+            try {
+                $googleEventId = $this->googleCalendar->upsertEvent($userId, $scheduleData);
+                if ($googleEventId !== null) {
+                    $this->scheduleRepo->update($scheduleId, $userId, [
+                        'google_event_id' => $googleEventId,
+                        'sync_status' => 'synced',
+                    ]);
+                    $syncNote = "\n☁️ Tersinkron ke Google Calendar";
+                }
+            } catch (Throwable $e) {
+                $this->scheduleRepo->update($scheduleId, $userId, ['sync_status' => 'sync_failed']);
+                $syncNote = "\n⚠️ Gagal sinkron ke Google Calendar (akan dicoba ulang).";
+            }
+        }
+
+        $dateLabel = $this->formatDateIndonesian($date);
+        $timeRange = substr($startTime, 0, 5) . ' - ' . substr($endTime, 0, 5) . ' WIB';
+        $locLine = !empty($entities['location']) ? "\n📍 Lokasi: " . htmlspecialchars((string) $entities['location']) : '';
+        $descLine = !empty($entities['description']) ? "\n📝 Catatan: " . htmlspecialchars((string) $entities['description']) : '';
+        $remLine = $reminderMinutes > 0
+            ? "\n⏰ Pengingat: {$reminderMinutes} menit sebelumnya"
+            : "\n⏰ Pengingat: tepat waktu";
+
+        $conflictWarning = '';
+        if ($conflicts !== []) {
+            $conflictWarning = "\n\n⚠️ <b>Perhatian, ada jadwal bentrok:</b>";
+            foreach ($conflicts as $c) {
+                $conflictWarning .= sprintf(
+                    "\n• %s (%s - %s)",
+                    htmlspecialchars((string) $c['title']),
+                    substr((string) $c['start_time'], 0, 5),
+                    substr((string) $c['end_time'], 0, 5)
+                );
+            }
+        }
+
+        $header = $isReminderOnly ? '⏰ <b>Pengingat Dibuat!</b>' : '✅ <b>Jadwal Berhasil Disimpan!</b>';
+
+        return "{$header}\n\n"
+            . '📌 <b>' . htmlspecialchars($title) . "</b>\n"
+            . "📅 {$dateLabel}\n"
+            . "🕒 {$timeRange}"
+            . $locLine
+            . $descLine
+            . $remLine
+            . $syncNote
+            . $conflictWarning;
+    }
+
+    private function handleListByDate(int $userId, string $date, string $label): string
+    {
+        $items = $this->scheduleRepo->findByDate($userId, $date);
+        $dateFormatted = $this->formatDateIndonesian($date);
+
+        if ($items === []) {
+            return "📅 <b>Jadwal {$label} ({$dateFormatted})</b>\n\nTidak ada jadwal tercatat. Hari Anda kosong! 🎉";
+        }
+
+        return $this->formatScheduleList("📅 <b>Jadwal {$label} ({$dateFormatted})</b>", $items, false);
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    private function handleCheckWeek(int $userId, array $entities, DateTimeImmutable $now): string
+    {
+        $start = $entities['event_date'] ?? $now->modify('monday this week')->format('Y-m-d');
+        $end = $entities['end_date'] ?? $now->modify('sunday this week')->format('Y-m-d');
+
+        $items = $this->scheduleRepo->findByDateRange($userId, $start, $end);
+        $rangeLabel = $this->formatDateIndonesian($start) . ' – ' . $this->formatDateIndonesian($end);
+
+        if ($items === []) {
+            return "📆 <b>Jadwal Mingguan</b>\n<i>{$rangeLabel}</i>\n\nBelum ada jadwal pada rentang minggu tersebut.";
+        }
+
+        return $this->formatScheduleList("📆 <b>Jadwal Mingguan</b>\n<i>{$rangeLabel}</i>", $items, true);
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    private function handleReadSchedule(int $userId, array $entities, DateTimeImmutable $now): string
+    {
+        if (!empty($entities['event_date']) && !empty($entities['end_date'])) {
+            $items = $this->scheduleRepo->findByDateRange($userId, $entities['event_date'], $entities['end_date']);
+            $title = '📅 <b>Jadwal ' . $this->formatDateIndonesian($entities['event_date']) . ' – ' . $this->formatDateIndonesian($entities['end_date']) . '</b>';
+            return $items === [] ? "{$title}\n\nTidak ada jadwal." : $this->formatScheduleList($title, $items, true);
+        }
+
+        if (!empty($entities['event_date'])) {
+            return $this->handleListByDate($userId, $entities['event_date'], 'Tanggal');
+        }
+
+        $items = $this->scheduleRepo->findUpcoming($userId, $now->format('Y-m-d'), 15);
+        if ($items === []) {
+            return "📋 <b>Jadwal Mendatang</b>\n\nBelum ada jadwal aktif. Ketik misalnya: <i>\"Besok jam 10 ada rapat proyek\"</i>";
+        }
+
+        return $this->formatScheduleList('📋 <b>Jadwal Mendatang</b>', $items, true);
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    private function handleSearchSchedule(int $userId, array $entities): string
+    {
+        $keyword = trim((string) ($entities['title'] ?? ''));
+        if ($keyword === '') {
+            return '🔍 Ketik kata kunci jadwal yang ingin dicari, misalnya: <i>"Cari jadwal rapat"</i>';
+        }
+
+        $items = $this->scheduleRepo->search($userId, $keyword);
+        if ($items === []) {
+            return '🔍 Tidak ditemukan jadwal dengan kata kunci <b>' . htmlspecialchars($keyword) . '</b>.';
+        }
+
+        return $this->formatScheduleList('🔍 <b>Hasil Pencarian: ' . htmlspecialchars($keyword) . '</b>', $items, true);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function handleUpdateSchedule(array $user, array $entities): string
+    {
+        $userId = (int) $user['id'];
+        $keyword = trim((string) ($entities['title'] ?? ''));
+
+        if ($keyword === '') {
+            return '✏️ Sebutkan nama jadwal yang ingin diubah beserta waktu/tanggal barunya, misalnya: <i>"Ubah rapat proyek jadi besok jam 14:00"</i>';
+        }
+
+        $matches = $this->scheduleRepo->search($userId, $keyword);
+        if ($matches === []) {
+            return '❌ Tidak ditemukan jadwal aktif yang cocok dengan <b>' . htmlspecialchars($keyword) . '</b>.';
+        }
+
+        $target = $matches[0];
+        $updateFields = [];
+        if (!empty($entities['event_date'])) {
+            $updateFields['event_date'] = $entities['event_date'];
+        }
+        if (!empty($entities['start_time'])) {
+            $updateFields['start_time'] = $entities['start_time'];
+            $duration = (int) ($entities['duration_minutes'] ?? $target['duration_minutes'] ?? $this->defaultDurationMinutes);
+            $startDt = DateTimeImmutable::createFromFormat('H:i:s', $entities['start_time'], $this->timezone);
+            $updateFields['end_time'] = $entities['end_time'] ?: ($startDt ? $startDt->modify("+{$duration} minutes")->format('H:i:s') : $target['end_time']);
+            $updateFields['duration_minutes'] = $duration;
+        }
+        if (!empty($entities['location'])) {
+            $updateFields['location'] = $entities['location'];
+        }
+        if (!empty($entities['description'])) {
+            $updateFields['description'] = $entities['description'];
+        }
+
+        if ($updateFields === []) {
+            return '✏️ Perubahan apa yang ingin diterapkan pada <b>' . htmlspecialchars((string) $target['title']) . '</b>? (contoh: tanggal atau jam baru)';
+        }
+
+        $this->scheduleRepo->update((int) $target['id'], $userId, $updateFields);
+        $updated = $this->scheduleRepo->findById((int) $target['id'], $userId);
+
+        if ($updated !== null) {
+            $remMin = (int) ($entities['reminder_minutes'] ?? $updated['reminder_minutes']);
+            $eventStart = new DateTimeImmutable("{$updated['event_date']} {$updated['start_time']}", $this->timezone);
+            $this->reminderRepo->replaceForSchedule((int) $updated['id'], $userId, $eventStart->modify("-{$remMin} minutes")->format('Y-m-d H:i:s'));
+
+            if (!empty($user['google_connected'])) {
+                try {
+                    $gId = $this->googleCalendar->upsertEvent($userId, $updated);
+                    if ($gId !== null) {
+                        $this->scheduleRepo->update((int) $updated['id'], $userId, [
+                            'google_event_id' => $gId,
+                            'sync_status' => 'synced',
+                        ]);
+                    }
+                } catch (Throwable) {
+                    $this->scheduleRepo->update((int) $updated['id'], $userId, ['sync_status' => 'sync_failed']);
+                }
+            }
+        }
+
+        return '✅ Jadwal <b>' . htmlspecialchars((string) $target['title']) . "</b> berhasil diperbarui!\n"
+            . '📅 ' . $this->formatDateIndonesian((string) ($updated['event_date'] ?? $target['event_date'])) . "\n"
+            . '🕒 ' . substr((string) ($updated['start_time'] ?? $target['start_time']), 0, 5)
+            . ' - ' . substr((string) ($updated['end_time'] ?? $target['end_time']), 0, 5) . ' WIB';
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function handleDeleteSchedule(array $user, array $entities): string
+    {
+        $userId = (int) $user['id'];
+        $keyword = trim((string) ($entities['title'] ?? ''));
+
+        if ($keyword === '') {
+            return '🗑️ Sebutkan nama jadwal yang ingin dihapus, misalnya: <i>"Hapus jadwal rapat proyek"</i>';
+        }
+
+        $matches = $this->scheduleRepo->search($userId, $keyword);
+        if (!empty($entities['event_date'])) {
+            $matches = array_values(array_filter(
+                $matches,
+                static fn(array $row): bool => $row['event_date'] === $entities['event_date']
+            ));
+        }
+
+        if ($matches === []) {
+            return '❌ Tidak ditemukan jadwal aktif yang cocok dengan <b>' . htmlspecialchars($keyword) . '</b>.';
+        }
+
+        $target = $matches[0];
+        $this->scheduleRepo->cancel((int) $target['id'], $userId);
+        $this->reminderRepo->deleteForSchedule((int) $target['id']);
+
+        if (!empty($user['google_connected']) && !empty($target['google_event_id'])) {
+            try {
+                $this->googleCalendar->deleteEvent($userId, (string) $target['google_event_id']);
+            } catch (Throwable) {
+                // Ignore remote deletion errors
+            }
+        }
+
+        return '🗑️ Jadwal <b>' . htmlspecialchars((string) $target['title']) . '</b> ('
+            . $this->formatDateIndonesian((string) $target['event_date']) . ' '
+            . substr((string) $target['start_time'], 0, 5) . ') telah dibatalkan.';
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    private function handleCheckConflict(int $userId, array $entities, DateTimeImmutable $now): string
+    {
+        $date = $entities['event_date'] ?? $now->format('Y-m-d');
+
+        if (!empty($entities['start_time'])) {
+            $startTime = (string) $entities['start_time'];
+            $duration = (int) ($entities['duration_minutes'] ?? $this->defaultDurationMinutes);
+            $startDt = DateTimeImmutable::createFromFormat('H:i:s', $startTime, $this->timezone);
+            $endTime = $entities['end_time'] ?: ($startDt ? $startDt->modify("+{$duration} minutes")->format('H:i:s') : $startTime);
+
+            $conflicts = $this->scheduleRepo->findConflicts($userId, $date, $startTime, $endTime);
+            if ($conflicts === []) {
+                return '✅ Tidak ada jadwal bentrok pada ' . $this->formatDateIndonesian($date)
+                    . ' pukul ' . substr($startTime, 0, 5) . ' - ' . substr($endTime, 0, 5) . ' WIB.';
+            }
+
+            return $this->formatScheduleList('⚠️ <b>Ditemukan Jadwal Bentrok:</b>', $conflicts, false);
+        }
+
+        // Check all pairwise overlaps on the given date
+        $items = $this->scheduleRepo->findByDate($userId, $date);
+        $overlaps = [];
+        $count = count($items);
+        for ($i = 0; $i < $count - 1; $i++) {
+            if ($items[$i]['end_time'] > $items[$i + 1]['start_time']) {
+                $overlaps[] = $items[$i];
+                $overlaps[] = $items[$i + 1];
+            }
+        }
+
+        if ($overlaps === []) {
+            return '✅ Semua jadwal pada ' . $this->formatDateIndonesian($date) . ' aman dan tidak ada yang bentrok.';
+        }
+
+        $unique = array_values(array_column($overlaps, null, 'id'));
+        return $this->formatScheduleList('⚠️ <b>Jadwal Bentrok pada ' . $this->formatDateIndonesian($date) . ':</b>', $unique, false);
+    }
+
+    private function handleConnectGoogle(int $userId): string
+    {
+        if (!$this->googleCalendar->isConfigured()) {
+            return '⚠️ Integrasi Google Calendar belum dikonfigurasi di server (.env).';
+        }
+
+        $authUrl = $this->googleCalendar->createAuthorizationUrl($userId);
+        return "🔗 <b>Hubungkan Google Calendar</b>\n\n"
+            . "Klik tautan berikut untuk memberikan akses Google Calendar Anda:\n"
+            . '<a href="' . htmlspecialchars($authUrl) . "\">👉 Login dengan Google OAuth 2.0</a>\n\n"
+            . '<i>Tautan berlaku selama 15 menit.</i>';
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function handleSyncCalendar(array $user): string
+    {
+        $userId = (int) $user['id'];
+        if (empty($user['google_connected'])) {
+            return "⚠️ Akun Google Calendar Anda belum terhubung.\nKetik /connect atau <i>\"hubungkan google\"</i> terlebih dahulu.";
+        }
+
+        $pending = $this->scheduleRepo->findPendingSync($userId);
+        if ($pending === []) {
+            return '☁️ Semua jadwal Anda sudah tersinkronisasi dengan Google Calendar!';
+        }
+
+        $synced = 0;
+        $failed = 0;
+        foreach ($pending as $schedule) {
+            try {
+                $gId = $this->googleCalendar->upsertEvent($userId, $schedule);
+                if ($gId !== null) {
+                    $this->scheduleRepo->update((int) $schedule['id'], $userId, [
+                        'google_event_id' => $gId,
+                        'sync_status' => 'synced',
+                    ]);
+                    $synced++;
+                } else {
+                    $failed++;
+                }
+            } catch (Throwable) {
+                $this->scheduleRepo->update((int) $schedule['id'], $userId, ['sync_status' => 'sync_failed']);
+                $failed++;
+            }
+        }
+
+        return "☁️ <b>Sinkronisasi Google Calendar Selesai</b>\n• Berhasil: {$synced}\n• Gagal: {$failed}";
+    }
+
+    /**
+     * @param list<array<string, mixed>> $items
+     */
+    private function formatScheduleList(string $header, array $items, bool $showDate): string
+    {
+        $lines = [$header, ''];
+        foreach ($items as $idx => $item) {
+            $num = $idx + 1;
+            $time = substr((string) $item['start_time'], 0, 5) . ' - ' . substr((string) $item['end_time'], 0, 5);
+            $datePrefix = $showDate ? $this->formatDateIndonesian((string) $item['event_date']) . ' • ' : '';
+            $loc = !empty($item['location']) ? ' 📍 ' . htmlspecialchars((string) $item['location']) : '';
+            $lines[] = "{$num}. <b>" . htmlspecialchars((string) $item['title']) . "</b>\n   🕒 {$datePrefix}{$time} WIB{$loc}";
+        }
+        return implode("\n", $lines);
+    }
+
+    private function formatDateIndonesian(string $isoDate): string
+    {
+        $days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+        $months = [
+            1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+            5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+            9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+        ];
+        $dt = new DateTimeImmutable($isoDate, $this->timezone);
+        $dayName = $days[(int) $dt->format('w')];
+        $monthName = $months[(int) $dt->format('n')];
+        return "{$dayName}, " . $dt->format('j') . " {$monthName} " . $dt->format('Y');
+    }
+
+    private function buildHelpMessage(?string $firstName): string
+    {
+        $greet = $firstName ? 'Halo <b>' . htmlspecialchars($firstName) . '</b>! ' : 'Halo! ';
+        return $greet . "Saya <b>Asisten Pribadi AI</b> Anda (100% lokal & cepat).\n\n"
+            . "Anda bisa berbicara dengan bahasa sehari-hari, misalnya:\n"
+            . "• <i>\"Besok jam 10 pagi ada rapat proyek di Ruang A\"</i>\n"
+            . "• <i>\"Senin depan jam setengah 2 siang kuliah AI\"</i>\n"
+            . "• <i>\"Ingatkan saya minum obat 30 menit lagi\"</i>\n"
+            . "• <i>\"Jadwal hari ini apa saja?\"</i>\n"
+            . "• <i>\"Cek jadwal minggu depan\"</i>\n"
+            . "• <i>\"Cari jadwal rapat\"</i>\n"
+            . "• <i>\"Ubah rapat proyek jadi lusa jam 14:00\"</i>\n"
+            . "• <i>\"Hapus jadwal rapat proyek\"</i>\n"
+            . "• <i>\"Cek bentrok hari ini\"</i>\n\n"
+            . "<b>Perintah Cepat:</b>\n"
+            . "/today — Jadwal hari ini\n"
+            . "/tomorrow — Jadwal besok\n"
+            . "/week — Jadwal minggu ini\n"
+            . "/connect — Hubungkan Google Calendar\n"
+            . "/sync — Sinkronkan ke Google Calendar\n"
+            . "/help — Tampilkan panduan ini";
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    private function logActivity(int $userId, string $rawMessage, string $intent, array $entities): void
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                'INSERT INTO activity_logs (user_id, raw_message, detected_intent, extracted_entities)
+                 VALUES (:user_id, :raw, :intent, :entities)'
+            );
+            $stmt->execute([
+                'user_id' => $userId,
+                'raw' => $rawMessage,
+                'intent' => $intent,
+                'entities' => json_encode($entities, JSON_UNESCAPED_UNICODE),
+            ]);
+        } catch (Throwable) {
+            // Non-blocking audit log
+        }
+    }
+}

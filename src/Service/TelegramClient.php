@@ -1,0 +1,114 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Service;
+
+use RuntimeException;
+
+/**
+ * Lightweight Telegram Bot API client using native PHP cURL (shared-hosting friendly).
+ */
+final class TelegramClient
+{
+    private string $baseUrl;
+
+    public function __construct(private string $botToken)
+    {
+        $this->baseUrl = 'https://api.telegram.org/bot' . $this->botToken;
+    }
+
+    /**
+     * @param array<string, mixed>|null $replyMarkup
+     * @return array<string, mixed>
+     */
+    public function sendMessage(int $chatId, string $text, string $parseMode = 'HTML', ?array $replyMarkup = null): array
+    {
+        $payload = [
+            'chat_id' => $chatId,
+            'text' => $text,
+            'parse_mode' => $parseMode,
+            'disable_web_page_preview' => true,
+        ];
+
+        if ($replyMarkup !== null) {
+            $payload['reply_markup'] = $replyMarkup;
+        }
+
+        return $this->request('sendMessage', $payload);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function answerCallbackQuery(string $callbackQueryId, string $text = ''): array
+    {
+        return $this->request('answerCallbackQuery', [
+            'callback_query_id' => $callbackQueryId,
+            'text' => $text,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function setWebhook(string $url, string $secretToken = ''): array
+    {
+        $payload = [
+            'url' => $url,
+            'allowed_updates' => ['message', 'callback_query'],
+        ];
+        if ($secretToken !== '') {
+            $payload['secret_token'] = $secretToken;
+        }
+        return $this->request('setWebhook', $payload);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getWebhookInfo(): array
+    {
+        return $this->request('getWebhookInfo', []);
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    private function request(string $method, array $payload): array
+    {
+        if ($this->botToken === '') {
+            throw new RuntimeException('TELEGRAM_BOT_TOKEN is not configured.');
+        }
+
+        $ch = curl_init($this->baseUrl . '/' . $method);
+        if ($ch === false) {
+            throw new RuntimeException('Failed to initialize cURL.');
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+            CURLOPT_POSTFIELDS => json_encode($payload, JSON_UNESCAPED_UNICODE),
+            CURLOPT_TIMEOUT => 15,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+
+        $response = curl_exec($ch);
+        $error = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new RuntimeException('Telegram API request failed: ' . $error);
+        }
+
+        $decoded = json_decode($response, true);
+        if (!is_array($decoded)) {
+            throw new RuntimeException('Invalid JSON response from Telegram API.');
+        }
+
+        return $decoded;
+    }
+}

@@ -1,0 +1,23 @@
+{
+    "name": "personal/ai-secretary-bot",
+    "description": "Personal AI Secretary Telegram Bot using local Rule-Based NLP in PHP 8.2+ with MySQL and Google Calendar integration.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.2",
+        "ext-curl": "*",
+        "ext-json": "*",
+        "ext-mbstring": "*",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*"
+    },
+    "autoload": {
+        "psr-4": {
+            "App\\": "src/"
+        }
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "sort-packages": true
+    }
+}

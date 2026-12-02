@@ -1,0 +1,168 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\NLP;
+
+/**
+ * Component B: Rule-Based Intent Detection.
+ */
+final class IntentDetector
+{
+    public const CREATE_SCHEDULE = 'CREATE_SCHEDULE';
+    public const READ_SCHEDULE = 'READ_SCHEDULE';
+    public const UPDATE_SCHEDULE = 'UPDATE_SCHEDULE';
+    public const DELETE_SCHEDULE = 'DELETE_SCHEDULE';
+    public const SEARCH_SCHEDULE = 'SEARCH_SCHEDULE';
+    public const CHECK_TODAY = 'CHECK_TODAY';
+    public const CHECK_TOMORROW = 'CHECK_TOMORROW';
+    public const CHECK_WEEK = 'CHECK_WEEK';
+    public const SET_REMINDER = 'SET_REMINDER';
+    public const CHECK_CONFLICT = 'CHECK_CONFLICT';
+    public const CONNECT_GOOGLE = 'CONNECT_GOOGLE';
+    public const SYNC_CALENDAR = 'SYNC_CALENDAR';
+    public const HELP = 'HELP';
+
+    private SynonymDictionary $synonyms;
+
+    public function __construct(?SynonymDictionary $synonyms = null)
+    {
+        $this->synonyms = $synonyms ?? new SynonymDictionary();
+    }
+
+    public function detect(string $normalizedText, string $originalText = ''): string
+    {
+        $text = mb_strtolower(trim($normalizedText));
+        $raw = mb_strtolower(trim($originalText));
+
+        // 1. Explicit slash commands
+        if (preg_match('/^\/(start|help)\b/u', $raw)) {
+            return self::HELP;
+        }
+        if (preg_match('/^\/connect\b/u', $raw)) {
+            return self::CONNECT_GOOGLE;
+        }
+        if (preg_match('/^\/sync\b/u', $raw)) {
+            return self::SYNC_CALENDAR;
+        }
+        if (preg_match('/^\/today\b/u', $raw)) {
+            return self::CHECK_TODAY;
+        }
+        if (preg_match('/^\/tomorrow\b/u', $raw)) {
+            return self::CHECK_TOMORROW;
+        }
+        if (preg_match('/^\/week\b/u', $raw)) {
+            return self::CHECK_WEEK;
+        }
+        if (preg_match('/^\/(list|jadwal)\b/u', $raw)) {
+            return self::READ_SCHEDULE;
+        }
+        if (preg_match('/^\/(add|buat)\b/u', $raw)) {
+            return self::CREATE_SCHEDULE;
+        }
+        if (preg_match('/^\/(edit|ubah)\b/u', $raw)) {
+            return self::UPDATE_SCHEDULE;
+        }
+        if (preg_match('/^\/(delete|hapus)\b/u', $raw)) {
+            return self::DELETE_SCHEDULE;
+        }
+        if (preg_match('/^\/(search|cari)\b/u', $raw)) {
+            return self::SEARCH_SCHEDULE;
+        }
+        if (preg_match('/^\/remind(er)?\b/u', $raw)) {
+            return self::SET_REMINDER;
+        }
+        if (preg_match('/^\/(conflict|bentrok)\b/u', $raw)) {
+            return self::CHECK_CONFLICT;
+        }
+
+        // 2. Google integration intents
+        if (preg_match('/\b(hubungkan google|google calendar)\b/u', $text) && !preg_match('/\bsinkronkan kalender\b/u', $text)) {
+            return self::CONNECT_GOOGLE;
+        }
+        if (preg_match('/\bsinkronkan kalender\b/u', $text)) {
+            return self::SYNC_CALENDAR;
+        }
+
+        // 3. Conflict check
+        if (preg_match('/\b(cek bentrok|bentrok|konflik|tabrakan)\b/u', $text)) {
+            return self::CHECK_CONFLICT;
+        }
+
+        // 4. Help
+        if (preg_match('/\b(bantuan|cara pakai|bisa apa|panduan|perintah)\b/u', $text) && !preg_match('/\b(jadwal|rapat|kuliah|acara)\b/u', $text)) {
+            return self::HELP;
+        }
+
+        // 5. Delete / Update / Search
+        if (preg_match('/\b(hapus|batalkan|batal)\b/u', $text)) {
+            return self::DELETE_SCHEDULE;
+        }
+        if (preg_match('/\b(ubah|revisi)\b/u', $text)) {
+            return self::UPDATE_SCHEDULE;
+        }
+        if (preg_match('/\b(cari)\b/u', $text) || preg_match('/\bkapan\s+(ada\s+)?\w+/u', $text)) {
+            return self::SEARCH_SCHEDULE;
+        }
+
+        // 6. Time-scoped schedule reading (CHECK_TODAY, CHECK_TOMORROW, CHECK_WEEK, READ_SCHEDULE)
+        $isQueryPhrase = (bool) preg_match('/\b(lihat|apa saja|ada apa|ada jadwal|jadwalnya|daftar|tampilkan|cek)\b/u', $text)
+            || str_contains($originalText, '?');
+
+        if ($isQueryPhrase) {
+            if (preg_match('/\bhari ini\b/u', $text)) {
+                return self::CHECK_TODAY;
+            }
+            if (preg_match('/\bbesok\b/u', $text)) {
+                return self::CHECK_TOMORROW;
+            }
+            if (preg_match('/\bminggu\s+(ini|depan)\b/u', $text)) {
+                return self::CHECK_WEEK;
+            }
+            return self::READ_SCHEDULE;
+        }
+
+        // Direct short queries without verb: "jadwal hari ini", "jadwal besok", "jadwal minggu ini"
+        if (preg_match('/^jadwal\s+hari ini\b/u', $text)) {
+            return self::CHECK_TODAY;
+        }
+        if (preg_match('/^jadwal\s+besok\b/u', $text)) {
+            return self::CHECK_TOMORROW;
+        }
+        if (preg_match('/^jadwal\s+minggu\s+(ini|depan)\b/u', $text)) {
+            return self::CHECK_WEEK;
+        }
+        if (preg_match('/^(jadwal|acara)\b$/u', $text)) {
+            return self::READ_SCHEDULE;
+        }
+
+        // 7. Explicit CREATE_SCHEDULE vs SET_REMINDER
+        $hasCreateVerb = (bool) preg_match('/\b(buat|jadwalkan)\b/u', $text);
+        $hasRemindVerb = (bool) preg_match('/\b(ingatkan)\b/u', $text);
+
+        if ($hasCreateVerb) {
+            return self::CREATE_SCHEDULE;
+        }
+
+        if ($hasRemindVerb && !preg_match('/\b(sebelum|sebelumnya)\b/u', $text)) {
+            return self::SET_REMINDER;
+        }
+
+        // 8. Implicit CREATE_SCHEDULE: e.g. "Besok saya ada rapat", "Senin depan kuliah jam 8"
+        $activityNouns = $this->synonyms->getActivityNouns();
+        $nounPattern = implode('|', array_map(static fn(string $n): string => preg_quote($n, '/'), $activityNouns));
+
+        if (
+            preg_match('/\b(ada|punya|mau)\s+(' . $nounPattern . ')\b/u', $text) ||
+            preg_match('/\b(' . $nounPattern . ')\b/u', $text)
+        ) {
+            return self::CREATE_SCHEDULE;
+        }
+
+        if ($hasRemindVerb) {
+            return self::SET_REMINDER;
+        }
+
+        return self::HELP;
+    }
+}

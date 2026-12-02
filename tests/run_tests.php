@@ -1,0 +1,99 @@
+<?php
+
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/bootstrap.php';
+
+use App\NLP\DateParser;
+use App\NLP\IntentDetector;
+use App\NLP\NlpEngine;
+use App\NLP\SynonymDictionary;
+use App\NLP\TextNormalizer;
+use App\NLP\TimeParser;
+
+$passed = 0;
+$failed = 0;
+
+function assertSameValue(mixed $expected, mixed $actual, string $label): void
+{
+    global $passed, $failed;
+    if ($expected === $actual) {
+        $passed++;
+    } else {
+        $failed++;
+        echo "[FAIL] {$label}\n  Expected: " . var_export($expected, true) . "\n  Actual:   " . var_export($actual, true) . "\n";
+    }
+}
+
+// Reference time: Wednesday, 2026-12-02 07:47:00 Asia/Jakarta
+$ref = new DateTimeImmutable('2026-12-02 07:47:00', new DateTimeZone('Asia/Jakarta'));
+
+// 1. TextNormalizer & SynonymDictionary
+$normalizer = new TextNormalizer(new SynonymDictionary());
+$norm = $normalizer->normalize('Besok pkl. 10.30 ada Meeting Proyek!');
+assertSameValue('Besok pkl. 10.30 ada Meeting Proyek!', $norm['original'], 'Preserves original text');
+assertSameValue('besok jam 10:30 ada rapat proyek', $norm['normalized'], 'Normalizes pkl, 10.30, and meeting->rapat');
+
+// 2. DateParser
+$dateParser = new DateParser('Asia/Jakarta');
+assertSameValue('2026-12-02', $dateParser->parse('hari ini', $ref)['date'], 'Date: hari ini');
+assertSameValue('2026-12-03', $dateParser->parse('besok', $ref)['date'], 'Date: besok');
+assertSameValue('2026-12-04', $dateParser->parse('lusa', $ref)['date'], 'Date: lusa');
+assertSameValue('2026-12-01', $dateParser->parse('kemarin', $ref)['date'], 'Date: kemarin');
+assertSameValue('2026-12-07', $dateParser->parse('minggu depan', $ref)['date'], 'Date: minggu depan (start)');
+assertSameValue('2026-12-13', $dateParser->parse('minggu depan', $ref)['end_date'], 'Date: minggu depan (end)');
+assertSameValue('2026-12-07', $dateParser->parse('senin depan', $ref)['date'], 'Date: senin depan');
+assertSameValue('2026-12-05', $dateParser->parse('akhir pekan', $ref)['date'], 'Date: akhir pekan');
+assertSameValue('2026-12-01', $dateParser->parse('awal bulan', $ref)['date'], 'Date: awal bulan');
+assertSameValue('2026-12-31', $dateParser->parse('akhir bulan', $ref)['date'], 'Date: akhir bulan');
+assertSameValue('2026-12-15', $dateParser->parse('tanggal 15 desember', $ref)['date'], 'Date: tanggal 15 desember');
+assertSameValue('2026-12-05', $dateParser->parse('3 hari lagi', $ref)['date'], 'Date: 3 hari lagi');
+assertSameValue('2026-12-16', $dateParser->parse('2 minggu lagi', $ref)['date'], 'Date: 2 minggu lagi');
+
+// 3. TimeParser
+$timeParser = new TimeParser('Asia/Jakarta');
+assertSameValue('07:00:00', $timeParser->parse('jam 7 pagi', $ref)['start_time'], 'Time: jam 7 pagi');
+assertSameValue('14:00:00', $timeParser->parse('jam 2 siang', $ref)['start_time'], 'Time: jam 2 siang');
+assertSameValue('20:00:00', $timeParser->parse('jam 8 malam', $ref)['start_time'], 'Time: jam 8 malam');
+assertSameValue('07:30:00', $timeParser->parse('setengah 8 pagi', $ref)['start_time'], 'Time: setengah 8 pagi');
+assertSameValue('20:30:00', $timeParser->parse('setengah 9 malam', $ref)['start_time'], 'Time: setengah 9 malam');
+assertSameValue('10:30:00', $timeParser->parse('jam 10:30', $ref)['start_time'], 'Time: jam 10:30');
+assertSameValue('14:30:00', $timeParser->parse('jam 14:30', $ref)['start_time'], 'Time: jam 14:30');
+assertSameValue('08:17:00', $timeParser->parse('30 menit lagi', $ref)['start_time'], 'Time: 30 menit lagi');
+assertSameValue('09:47:00', $timeParser->parse('2 jam lagi', $ref)['start_time'], 'Time: 2 jam lagi');
+
+$range = $timeParser->parse('jam 9 pagi sampai 11 siang', $ref);
+assertSameValue('09:00:00', $range['start_time'], 'Time range start');
+assertSameValue('11:00:00', $range['end_time'], 'Time range end');
+assertSameValue(120, $range['duration_minutes'], 'Time range duration');
+
+// 4. IntentDetector (all 13 intents)
+$nlp = new NlpEngine(new SynonymDictionary(), 'Asia/Jakarta');
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $nlp->analyze('Besok jam 10 pagi ada rapat dengan klien', $ref)['intent'], 'Intent: CREATE_SCHEDULE');
+assertSameValue(IntentDetector::READ_SCHEDULE, $nlp->analyze('Lihat jadwal tanggal 15 Desember', $ref)['intent'], 'Intent: READ_SCHEDULE');
+assertSameValue(IntentDetector::UPDATE_SCHEDULE, $nlp->analyze('Ubah rapat klien jadi lusa jam 14:00', $ref)['intent'], 'Intent: UPDATE_SCHEDULE');
+assertSameValue(IntentDetector::DELETE_SCHEDULE, $nlp->analyze('Hapus jadwal rapat klien', $ref)['intent'], 'Intent: DELETE_SCHEDULE');
+assertSameValue(IntentDetector::SEARCH_SCHEDULE, $nlp->analyze('Cari jadwal meeting', $ref)['intent'], 'Intent: SEARCH_SCHEDULE');
+assertSameValue(IntentDetector::CHECK_TODAY, $nlp->analyze('Hari ini ada jadwal apa saja?', $ref)['intent'], 'Intent: CHECK_TODAY');
+assertSameValue(IntentDetector::CHECK_TOMORROW, $nlp->analyze('Cek jadwal besok', $ref)['intent'], 'Intent: CHECK_TOMORROW');
+assertSameValue(IntentDetector::CHECK_WEEK, $nlp->analyze('Lihat jadwal minggu depan', $ref)['intent'], 'Intent: CHECK_WEEK');
+assertSameValue(IntentDetector::SET_REMINDER, $nlp->analyze('Ingatkan saya minum vitamin jam 8 malam', $ref)['intent'], 'Intent: SET_REMINDER');
+assertSameValue(IntentDetector::CHECK_CONFLICT, $nlp->analyze('Cek bentrok hari ini', $ref)['intent'], 'Intent: CHECK_CONFLICT');
+assertSameValue(IntentDetector::CONNECT_GOOGLE, $nlp->analyze('Hubungkan Google Calendar', $ref)['intent'], 'Intent: CONNECT_GOOGLE');
+assertSameValue(IntentDetector::SYNC_CALENDAR, $nlp->analyze('Sinkronkan kalender sekarang', $ref)['intent'], 'Intent: SYNC_CALENDAR');
+assertSameValue(IntentDetector::HELP, $nlp->analyze('/help', $ref)['intent'], 'Intent: HELP');
+
+// 5. Full Entity Extraction
+$full = $nlp->analyze('Buat jadwal Meeting Evaluasi Q4 besok jam 2 siang selama 2 jam di Ruang Garuda ingatkan 30 menit sebelumnya catatan: bawa laporan', $ref);
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $full['intent'], 'Full intent');
+assertSameValue('Meeting Evaluasi Q4', $full['entities']['title'], 'Full title preserved');
+assertSameValue('2026-12-03', $full['entities']['event_date'], 'Full date');
+assertSameValue('14:00:00', $full['entities']['start_time'], 'Full start_time');
+assertSameValue('16:00:00', $full['entities']['end_time'], 'Full end_time');
+assertSameValue(120, $full['entities']['duration_minutes'], 'Full duration');
+assertSameValue('Ruang Garuda', $full['entities']['location'], 'Full location');
+assertSameValue('bawa laporan', $full['entities']['description'], 'Full description');
+assertSameValue(30, $full['entities']['reminder_minutes'], 'Full reminder_minutes');
+
+echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
+exit($failed > 0 ? 1 : 0);
