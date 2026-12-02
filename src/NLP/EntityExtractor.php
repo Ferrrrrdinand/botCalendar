@@ -175,18 +175,21 @@ final class EntityExtractor
         $text = (string) preg_replace('/\b(?:pada\s+)?(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum\'at|sabtu|minggu)(?:\s+depan)?\b/iu', '', $text);
         $text = (string) preg_replace('/\b\d+\s+(?:hari|minggu|bulan)\s+(?:lagi|kedepan|ke depan)\b/iu', '', $text);
 
-        // Strip leading conversational boilerplate
+        // Strip leading conversational boilerplate (longest alternatives first!)
         $leadingBoilerplate = match ($intent) {
-            IntentDetector::DELETE_SCHEDULE => '/^(?:tolong\s+)?(?:hapus|hilangkan|delete|batalkan|batal|cancel|remove)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
-            IntentDetector::UPDATE_SCHEDULE => '/^(?:tolong\s+)?(?:ubah|edit|ganti|revisi|perbarui|update|geser|pindah|reschedule)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
-            IntentDetector::SEARCH_SCHEDULE => '/^(?:tolong\s+)?(?:cari|carikan|search|temukan|find|kapan)(?:\s+(?:jadwal|agenda|acara|kegiatan|ada))?\s*/iu',
-            default => '/^(?:tolong\s+)?(?:buatkan|buat|tambah|tambahkan|catat|jadwalkan|bikin|simpan|atur)?(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*(?:saya\s+)?(?:ada|punya|mau)?\s*/iu',
+            IntentDetector::DELETE_SCHEDULE => '/^(?:tolong\s+)?(?:hapuskan|hapus|hilangkan|delete|batalkan|batal|cancel|remove)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
+            IntentDetector::UPDATE_SCHEDULE => '/^(?:tolong\s+)?(?:ubahkan|ubah|edit|gantikan|ganti|revisi|perbarui|update|geser|pindah|reschedule)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
+            IntentDetector::SEARCH_SCHEDULE => '/^(?:tolong\s+)?(?:carikan|cari|search|temukan|find|kapan)(?:\s+(?:jadwal|agenda|acara|kegiatan|ada))?\s*/iu',
+            default => '/^(?:tolong\s+)?(?:saya\s+)?(?:ingin|mau|hendak)?\s*(?:untuk\s+)?(?:buatkan|buat|tambahkan|tambah|catatkan|catat|jadwalkan|bikinkan|bikin|simpan|atur)?(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*(?:saya\s+)?(?:ada|punya|mau)?\s*(?:jadwal|agenda|acara|kegiatan)?\s*/iu',
         };
         $text = (string) preg_replace($leadingBoilerplate, '', trim($text));
 
         // Clean trailing/leading punctuation and connectors
         $text = trim($text, " \t\n\r\0\x0B,.-:");
         $text = (string) preg_replace('/^(?:untuk|pada|tentang|di|ke)\s+/iu', '', $text);
+        if ($intent === IntentDetector::CREATE_SCHEDULE) {
+            $text = (string) preg_replace('/^(?:saya\s+)?(?:ada|punya|mau)\s+(?:jadwal|agenda|acara|kegiatan)?\s*/iu', '', trim($text));
+        }
         $text = (string) preg_replace('/\s+(?:untuk|pada|di)$/iu', '', $text);
         $text = trim((string) preg_replace('/\s+/u', ' ', $text), " \t\n\r\0\x0B,.-:");
 

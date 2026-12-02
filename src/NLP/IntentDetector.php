@@ -106,8 +106,14 @@ final class IntentDetector
         }
 
         // 6. Time-scoped schedule reading (CHECK_TODAY, CHECK_TOMORROW, CHECK_WEEK, READ_SCHEDULE)
-        $isQueryPhrase = (bool) preg_match('/\b(lihat|apa saja|ada apa|ada jadwal|jadwalnya|daftar|tampilkan|cek)\b/u', $text)
-            || str_contains($originalText, '?');
+        $isExplicitCreate = (bool) preg_match('/\b(buat|jadwalkan)\b/u', $text)
+            || (bool) preg_match('/\bsaya\s+(?:ada|punya)\s+jadwal\b/u', $text);
+
+        $isQueryPhrase = !$isExplicitCreate && (
+            (bool) preg_match('/\b(lihat|apa saja|ada apa|jadwalnya|daftar|tampilkan|cek)\b/u', $text)
+            || (bool) preg_match('/\bada\s+jadwal\s*(?:apa|gak|tidak|\?|$)/u', $text)
+            || str_contains($originalText, '?')
+        );
 
         if ($isQueryPhrase) {
             if (preg_match('/\bhari ini\b/u', $text)) {
@@ -137,7 +143,7 @@ final class IntentDetector
         }
 
         // 7. Explicit CREATE_SCHEDULE vs SET_REMINDER
-        $hasCreateVerb = (bool) preg_match('/\b(buat|jadwalkan)\b/u', $text);
+        $hasCreateVerb = $isExplicitCreate || (bool) preg_match('/\b(buat|jadwalkan)\b/u', $text);
         $hasRemindVerb = (bool) preg_match('/\b(ingatkan)\b/u', $text);
 
         if ($hasCreateVerb) {

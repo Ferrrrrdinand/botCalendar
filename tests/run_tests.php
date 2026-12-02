@@ -95,5 +95,18 @@ assertSameValue('Ruang Garuda', $full['entities']['location'], 'Full location');
 assertSameValue('bawa laporan', $full['entities']['description'], 'Full description');
 assertSameValue(30, $full['entities']['reminder_minutes'], 'Full reminder_minutes');
 
+// 6. Real-world edge cases
+$sabtu = $nlp->analyze('saya ingin untuk di hari sabtu saya ada jadwal Multimedia GMS', $ref);
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $sabtu['intent'], 'Real-world: saya ada jadwal -> CREATE_SCHEDULE');
+assertSameValue('2026-12-05', $sabtu['entities']['event_date'], 'Real-world: sabtu date');
+assertSameValue('Multimedia GMS', $sabtu['entities']['title'], 'Real-world: Multimedia GMS title');
+
+$fullDay = $timeParser->parse('satu hari penuh', $ref);
+assertSameValue('00:00:00', $fullDay['start_time'], 'Time: satu hari penuh start');
+assertSameValue('23:59:00', $fullDay['end_time'], 'Time: satu hari penuh end');
+
+$tambah = $nlp->analyze('tambahkan jadwal itu', $ref);
+assertSameValue('Itu', $tambah['entities']['title'], 'No leftover "Kan" from tambahkan');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

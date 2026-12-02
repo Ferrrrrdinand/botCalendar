@@ -47,6 +47,17 @@ final class TimeParser
         $relativeDate = null;
         $matched = [];
 
+        // 0. Full day expressions: "satu hari penuh", "seharian", "sehari penuh", "full day", "24 jam"
+        if (preg_match('/\b(satu\s+hari\s+penuh|sehari\s+penuh|seharian|full\s*day|24\s*jam)\b/u', $text, $m)) {
+            return [
+                'start_time' => '00:00:00',
+                'end_time' => '23:59:00',
+                'duration_minutes' => 1439,
+                'relative_date' => null,
+                'matched_texts' => [$m[0]],
+            ];
+        }
+
         // 1. Relative time: "30 menit lagi", "2 jam lagi"
         if (preg_match('/\b(\d+)\s+(menit|jam)\s+(lagi|kedepan|ke depan)\b/u', $text, $m)) {
             $amount = (int) $m[1];
