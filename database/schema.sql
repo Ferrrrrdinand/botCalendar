@@ -10,8 +10,9 @@ USE `ai_secretary_bot`;
 -- 1. Users table
 CREATE TABLE IF NOT EXISTS `users` (
   `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-  `telegram_user_id` BIGINT NOT NULL,
-  `chat_id` BIGINT NOT NULL,
+  `telegram_user_id` BIGINT NULL,
+  `chat_id` BIGINT NOT NULL DEFAULT 0,
+  `whatsapp_phone` VARCHAR(30) NULL,
   `username` VARCHAR(100) NULL,
   `first_name` VARCHAR(150) NULL,
   `last_name` VARCHAR(150) NULL,
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_users_telegram_user_id` (`telegram_user_id`),
+  UNIQUE KEY `uq_users_whatsapp_phone` (`whatsapp_phone`),
   KEY `idx_users_chat_id` (`chat_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

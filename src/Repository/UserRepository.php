@@ -76,4 +76,41 @@ final class UserRepository
         $row = $stmt->fetch();
         return $row !== false ? $row : null;
     }
+
+    /**
+     * Find or create a user identified by WhatsApp E.164 phone number (without +).
+     *
+     * @return array<string, mixed>
+     */
+    public function findOrCreateByWhatsApp(string $phone, ?string $firstName = null): array
+    {
+        $normalized = preg_replace('/[^0-9]/', '', $phone) ?: $phone;
+        $stmt = $this->pdo->prepare('SELECT * FROM users WHERE whatsapp_phone = :phone LIMIT 1');
+        $stmt->execute(['phone' => $normalized]);
+        $user = $stmt->fetch();
+
+        if ($user !== false) {
+            if ($firstName !== null && $firstName !== '' && empty($user['first_name'])) {
+                $upd = $this->pdo->prepare('UPDATE users SET first_name = :name WHERE id = :id');
+                $upd->execute(['name' => $firstName, 'id' => $user['id']]);
+                $user['first_name'] = $firstName;
+            }
+            return $user;
+        }
+
+        $insert = $this->pdo->prepare(
+            'INSERT INTO users (telegram_user_id, chat_id, whatsapp_phone, first_name, timezone)
+             VALUES (NULL, 0, :phone, :first_name, :tz)'
+        );
+        $insert->execute([
+            'phone' => $normalized,
+            'first_name' => $firstName,
+            'tz' => 'Asia/Jakarta',
+        ]);
+
+        $id = (int) $this->pdo->lastInsertId();
+        $stmt = $this->pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        return $stmt->fetch() ?: [];
+    }
 }

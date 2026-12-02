@@ -22,6 +22,12 @@ return [
         'bot_token' => getenv('TELEGRAM_BOT_TOKEN') ?: '',
         'webhook_secret' => getenv('TELEGRAM_WEBHOOK_SECRET') ?: '',
     ],
+    'whatsapp' => [
+        'access_token' => getenv('WHATSAPP_ACCESS_TOKEN') ?: '',
+        'phone_number_id' => getenv('WHATSAPP_PHONE_NUMBER_ID') ?: '',
+        'verify_token' => getenv('WHATSAPP_VERIFY_TOKEN') ?: '',
+        'app_secret' => getenv('WHATSAPP_APP_SECRET') ?: '',
+    ],
     'google' => [
         'client_id' => getenv('GOOGLE_CLIENT_ID') ?: '',
         'client_secret' => getenv('GOOGLE_CLIENT_SECRET') ?: '',

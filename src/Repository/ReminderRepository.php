@@ -47,7 +47,7 @@ final class ReminderRepository
         $stmt = $this->pdo->prepare(
             "SELECT r.id AS reminder_id, r.remind_at,
                     s.id AS schedule_id, s.title, s.event_date, s.start_time, s.end_time, s.location, s.description,
-                    u.id AS user_id, u.chat_id, u.first_name
+                    u.id AS user_id, u.chat_id, u.whatsapp_phone, u.first_name
              FROM reminders r
              INNER JOIN schedules s ON s.id = r.schedule_id
              INNER JOIN users u ON u.id = r.user_id

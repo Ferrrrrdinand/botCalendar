@@ -23,6 +23,7 @@ $pdo = $container->pdo();
 $reminderRepo = new ReminderRepository($pdo);
 $contextRepo = new ContextRepository($pdo);
 $telegram = $container->telegram();
+$whatsapp = $container->whatsapp();
 
 $dueReminders = $reminderRepo->findDueReminders($nowStr, 50);
 $sentCount = 0;
@@ -40,9 +41,19 @@ foreach ($dueReminders as $rem) {
         . $desc;
 
     try {
-        $telegram->sendMessage((int) $rem['chat_id'], $message);
-        $reminderRepo->markSent((int) $rem['reminder_id'], $nowStr);
-        $sentCount++;
+        $delivered = false;
+        if (!empty($rem['chat_id'])) {
+            $telegram->sendMessage((int) $rem['chat_id'], $message);
+            $delivered = true;
+        }
+        if (!empty($rem['whatsapp_phone']) && $whatsapp->isConfigured()) {
+            $whatsapp->sendTextMessage((string) $rem['whatsapp_phone'], $message);
+            $delivered = true;
+        }
+        if ($delivered) {
+            $reminderRepo->markSent((int) $rem['reminder_id'], $nowStr);
+            $sentCount++;
+        }
     } catch (Throwable $e) {
         error_log('[Cron Reminder Error] ID ' . $rem['reminder_id'] . ': ' . $e->getMessage());
     }

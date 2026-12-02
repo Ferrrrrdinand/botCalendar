@@ -48,6 +48,24 @@ final class SecretaryService
         ?string $lastName = null
     ): string {
         $user = $this->userRepo->findOrCreateByTelegram($telegramUserId, $chatId, $username, $firstName, $lastName);
+        return $this->processUserMessage($user, $chatId, $text);
+    }
+
+    /**
+     * Process an incoming text message from WhatsApp Cloud API.
+     */
+    public function handleWhatsAppMessage(string $phone, ?string $firstName, string $text): string
+    {
+        $user = $this->userRepo->findOrCreateByWhatsApp($phone, $firstName);
+        $chatId = (int) ($user['chat_id'] ?? 0);
+        return $this->processUserMessage($user, $chatId, $text);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function processUserMessage(array $user, int $chatId, string $text): string
+    {
         $userId = (int) $user['id'];
         $now = new DateTimeImmutable('now', $this->timezone);
 

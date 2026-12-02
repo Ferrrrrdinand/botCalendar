@@ -16,6 +16,7 @@ use App\Service\ContextManager;
 use App\Service\GoogleCalendarService;
 use App\Service\SecretaryService;
 use App\Service\TelegramClient;
+use App\Service\WhatsAppClient;
 use PDO;
 
 /**
@@ -47,6 +48,15 @@ final class Container
     public function telegram(): TelegramClient
     {
         return new TelegramClient($this->config['telegram']['bot_token']);
+    }
+
+    public function whatsapp(): WhatsAppClient
+    {
+        $wa = $this->config['whatsapp'] ?? [];
+        return new WhatsAppClient(
+            (string) ($wa['access_token'] ?? ''),
+            (string) ($wa['phone_number_id'] ?? '')
+        );
     }
 
     public function googleCalendar(): GoogleCalendarService

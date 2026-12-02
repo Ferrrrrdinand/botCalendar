@@ -38,14 +38,19 @@ try {
     $userRepo = new UserRepository($container->pdo());
     $user = $userRepo->findById($userId);
 
-    if ($user !== null && !empty($user['chat_id'])) {
-        try {
-            $container->telegram()->sendMessage(
-                (int) $user['chat_id'],
-                "✅ <b>Google Calendar Berhasil Terhubung!</b>\n\nSemua jadwal baru Anda sekarang otomatis tersinkronisasi ke Google Calendar. Ketik /sync kapan saja untuk menyinkronkan jadwal lama."
-            );
-        } catch (Throwable) {
-            // Non-fatal if Telegram notification fails
+    if ($user !== null) {
+        $msg = "✅ <b>Google Calendar Berhasil Terhubung!</b>\n\nSemua jadwal baru Anda sekarang otomatis tersinkronisasi ke Google Calendar. Ketik /sync kapan saja untuk menyinkronkan jadwal lama.";
+        if (!empty($user['chat_id'])) {
+            try {
+                $container->telegram()->sendMessage((int) $user['chat_id'], $msg);
+            } catch (Throwable) {
+            }
+        }
+        if (!empty($user['whatsapp_phone']) && $container->whatsapp()->isConfigured()) {
+            try {
+                $container->whatsapp()->sendTextMessage((string) $user['whatsapp_phone'], $msg);
+            } catch (Throwable) {
+            }
         }
     }
 
