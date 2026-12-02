@@ -91,20 +91,21 @@ final class SecretaryService
     private function executeIntent(array $user, string $intent, array $entities, DateTimeImmutable $now): string
     {
         $userId = (int) $user['id'];
+        $googleConnected = !empty($user['google_connected']);
 
         return match ($intent) {
             IntentDetector::CREATE_SCHEDULE,
             IntentDetector::SET_REMINDER => $this->handleCreateSchedule($user, $entities, $intent === IntentDetector::SET_REMINDER),
-            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini'),
-            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok'),
-            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now),
-            IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now),
-            IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities),
+            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini', $googleConnected, $now),
+            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok', $googleConnected, $now),
+            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now, $googleConnected),
+            IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now, $googleConnected),
+            IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities, $now, $googleConnected),
             IntentDetector::UPDATE_SCHEDULE => $this->handleUpdateSchedule($user, $entities),
             IntentDetector::DELETE_SCHEDULE => $this->handleDeleteSchedule($user, $entities),
-            IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now),
+            IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now, $googleConnected),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
-            IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user),
+            IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpMessage($user['first_name'] ?? null),
         };
     }
@@ -205,8 +206,17 @@ final class SecretaryService
             . $conflictWarning;
     }
 
-    private function handleListByDate(int $userId, string $date, string $label): string
-    {
+    private function handleListByDate(
+        int $userId,
+        string $date,
+        string $label,
+        bool $googleConnected = false,
+        ?DateTimeImmutable $now = null
+    ): string {
+        if ($googleConnected) {
+            $this->pullFromGoogle($userId, $date, $date, $now ?? new DateTimeImmutable('now', $this->timezone));
+        }
+
         $items = $this->scheduleRepo->findByDate($userId, $date);
         $dateFormatted = $this->formatDateIndonesian($date);
 
@@ -220,10 +230,14 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleCheckWeek(int $userId, array $entities, DateTimeImmutable $now): string
+    private function handleCheckWeek(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
     {
         $start = $entities['event_date'] ?? $now->modify('monday this week')->format('Y-m-d');
         $end = $entities['end_date'] ?? $now->modify('sunday this week')->format('Y-m-d');
+
+        if ($googleConnected) {
+            $this->pullFromGoogle($userId, $start, $end, $now);
+        }
 
         $items = $this->scheduleRepo->findByDateRange($userId, $start, $end);
         $rangeLabel = $this->formatDateIndonesian($start) . ' – ' . $this->formatDateIndonesian($end);
@@ -238,16 +252,23 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleReadSchedule(int $userId, array $entities, DateTimeImmutable $now): string
+    private function handleReadSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
     {
         if (!empty($entities['event_date']) && !empty($entities['end_date'])) {
+            if ($googleConnected) {
+                $this->pullFromGoogle($userId, $entities['event_date'], $entities['end_date'], $now);
+            }
             $items = $this->scheduleRepo->findByDateRange($userId, $entities['event_date'], $entities['end_date']);
             $title = '📅 <b>Jadwal ' . $this->formatDateIndonesian($entities['event_date']) . ' – ' . $this->formatDateIndonesian($entities['end_date']) . '</b>';
             return $items === [] ? "{$title}\n\nTidak ada jadwal." : $this->formatScheduleList($title, $items, true);
         }
 
         if (!empty($entities['event_date'])) {
-            return $this->handleListByDate($userId, $entities['event_date'], 'Tanggal');
+            return $this->handleListByDate($userId, $entities['event_date'], 'Tanggal', $googleConnected, $now);
+        }
+
+        if ($googleConnected) {
+            $this->pullFromGoogle($userId, $now->format('Y-m-d'), $now->modify('+30 days')->format('Y-m-d'), $now);
         }
 
         $items = $this->scheduleRepo->findUpcoming($userId, $now->format('Y-m-d'), 15);
@@ -261,11 +282,15 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleSearchSchedule(int $userId, array $entities): string
+    private function handleSearchSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
     {
         $keyword = trim((string) ($entities['title'] ?? ''));
         if ($keyword === '') {
             return '🔍 Ketik kata kunci jadwal yang ingin dicari, misalnya: <i>"Cari jadwal rapat"</i>';
+        }
+
+        if ($googleConnected) {
+            $this->pullFromGoogle($userId, $now->format('Y-m-d'), $now->modify('+30 days')->format('Y-m-d'), $now);
         }
 
         $items = $this->scheduleRepo->search($userId, $keyword);
@@ -391,9 +416,12 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleCheckConflict(int $userId, array $entities, DateTimeImmutable $now): string
+    private function handleCheckConflict(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
     {
         $date = $entities['event_date'] ?? $now->format('Y-m-d');
+        if ($googleConnected) {
+            $this->pullFromGoogle($userId, $date, $date, $now);
+        }
 
         if (!empty($entities['start_time'])) {
             $startTime = (string) $entities['start_time'];
@@ -445,18 +473,17 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $user
      */
-    private function handleSyncCalendar(array $user): string
+    private function handleSyncCalendar(array $user, ?DateTimeImmutable $now = null): string
     {
         $userId = (int) $user['id'];
         if (empty($user['google_connected'])) {
             return "⚠️ Akun Google Calendar Anda belum terhubung.\nKetik /connect atau <i>\"hubungkan google\"</i> terlebih dahulu.";
         }
 
-        $pending = $this->scheduleRepo->findPendingSync($userId);
-        if ($pending === []) {
-            return '☁️ Semua jadwal Anda sudah tersinkronisasi dengan Google Calendar!';
-        }
+        $ref = $now ?? new DateTimeImmutable('now', $this->timezone);
+        $pulled = $this->pullFromGoogle($userId, $ref->format('Y-m-d'), $ref->modify('+30 days')->format('Y-m-d'), $ref);
 
+        $pending = $this->scheduleRepo->findPendingSync($userId);
         $synced = 0;
         $failed = 0;
         foreach ($pending as $schedule) {
@@ -477,7 +504,65 @@ final class SecretaryService
             }
         }
 
-        return "☁️ <b>Sinkronisasi Google Calendar Selesai</b>\n• Berhasil: {$synced}\n• Gagal: {$failed}";
+        return "☁️ <b>Sinkronisasi Google Calendar Selesai</b>\n"
+            . "• Diimpor dari Google: {$pulled}\n"
+            . "• Dikirim ke Google: {$synced}\n"
+            . "• Gagal: {$failed}";
+    }
+
+    /**
+     * Pull events from Google Calendar into local MySQL without creating duplicates.
+     */
+    private function pullFromGoogle(int $userId, string $startDate, string $endDate, DateTimeImmutable $now): int
+    {
+        try {
+            $events = $this->googleCalendar->listEvents($userId, $startDate, $endDate);
+        } catch (Throwable) {
+            return 0;
+        }
+
+        $imported = 0;
+        foreach ($events as $ev) {
+            $existing = $this->scheduleRepo->findByGoogleEventId($userId, $ev['google_event_id']);
+            if ($existing !== null) {
+                $this->scheduleRepo->update((int) $existing['id'], $userId, [
+                    'title' => $ev['title'],
+                    'description' => $ev['description'],
+                    'location' => $ev['location'],
+                    'event_date' => $ev['event_date'],
+                    'start_time' => $ev['start_time'],
+                    'end_time' => $ev['end_time'],
+                    'duration_minutes' => $ev['duration_minutes'],
+                    'sync_status' => 'synced',
+                ]);
+                continue;
+            }
+
+            $scheduleId = $this->scheduleRepo->create([
+                'user_id' => $userId,
+                'title' => $ev['title'],
+                'description' => $ev['description'],
+                'location' => $ev['location'],
+                'event_date' => $ev['event_date'],
+                'start_time' => $ev['start_time'],
+                'end_time' => $ev['end_time'],
+                'duration_minutes' => $ev['duration_minutes'],
+                'reminder_minutes' => $this->defaultReminderMinutes,
+                'google_event_id' => $ev['google_event_id'],
+                'sync_status' => 'synced',
+                'status' => 'active',
+            ]);
+
+            $eventStart = new DateTimeImmutable("{$ev['event_date']} {$ev['start_time']}", $this->timezone);
+            $remindAt = $eventStart->modify("-{$this->defaultReminderMinutes} minutes");
+            if ($remindAt > $now) {
+                $this->reminderRepo->create($scheduleId, $userId, $remindAt->format('Y-m-d H:i:s'));
+            }
+
+            $imported++;
+        }
+
+        return $imported;
     }
 
     /**

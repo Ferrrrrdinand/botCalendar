@@ -56,6 +56,19 @@ final class ScheduleRepository
     }
 
     /**
+     * @return ?array<string, mixed>
+     */
+    public function findByGoogleEventId(int $userId, string $googleEventId): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM schedules WHERE user_id = :user_id AND google_event_id = :gid LIMIT 1'
+        );
+        $stmt->execute(['user_id' => $userId, 'gid' => $googleEventId]);
+        $row = $stmt->fetch();
+        return $row !== false ? $row : null;
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     public function findByDate(int $userId, string $date): array

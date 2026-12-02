@@ -165,6 +165,85 @@ final class GoogleCalendarService
     }
 
     /**
+     * Fetch events from Google Calendar within [startDate, endDate] (inclusive, Asia/Jakarta).
+     *
+     * @return list<array{
+     *   google_event_id: string,
+     *   title: string,
+     *   description: ?string,
+     *   location: ?string,
+     *   event_date: string,
+     *   start_time: string,
+     *   end_time: string,
+     *   duration_minutes: int
+     * }>
+     */
+    public function listEvents(int $userId, string $startDate, string $endDate): array
+    {
+        $token = $this->getValidAccessToken($userId);
+        if ($token === null) {
+            return [];
+        }
+
+        $calendarId = urlencode($token['calendar_id'] ?: 'primary');
+        $query = http_build_query([
+            'timeMin' => $startDate . 'T00:00:00+07:00',
+            'timeMax' => $endDate . 'T23:59:59+07:00',
+            'singleEvents' => 'true',
+            'orderBy' => 'startTime',
+            'maxResults' => 100,
+            'timeZone' => 'Asia/Jakarta',
+        ]);
+
+        $url = self::CALENDAR_BASE . "/calendars/{$calendarId}/events?{$query}";
+        $res = $this->httpJson('GET', $url, null, $token['access_token']);
+        $items = $res['items'] ?? [];
+        if (!is_array($items)) {
+            return [];
+        }
+
+        $events = [];
+        foreach ($items as $item) {
+            if (($item['status'] ?? '') === 'cancelled' || empty($item['id'])) {
+                continue;
+            }
+
+            $startRaw = $item['start']['dateTime'] ?? null;
+            $endRaw = $item['end']['dateTime'] ?? null;
+
+            if ($startRaw !== null && $endRaw !== null) {
+                $startDt = (new DateTimeImmutable((string) $startRaw))->setTimezone($this->timezone);
+                $endDt = (new DateTimeImmutable((string) $endRaw))->setTimezone($this->timezone);
+                $eventDate = $startDt->format('Y-m-d');
+                $startTime = $startDt->format('H:i:s');
+                $endTime = $endDt->format('H:i:s');
+                $duration = max(1, (int) round(($endDt->getTimestamp() - $startDt->getTimestamp()) / 60));
+            } elseif (!empty($item['start']['date'])) {
+                // All-day event
+                $eventDate = (string) $item['start']['date'];
+                $startTime = '00:00:00';
+                $endTime = '23:59:00';
+                $duration = 1439;
+            } else {
+                continue;
+            }
+
+            $events[] = [
+                'google_event_id' => (string) $item['id'],
+                'title' => (string) ($item['summary'] ?? '(Tanpa Judul)'),
+                'description' => isset($item['description']) && $item['description'] !== '' ? (string) $item['description'] : null,
+                'location' => isset($item['location']) && $item['location'] !== '' ? (string) $item['location'] : null,
+                'event_date' => $eventDate,
+                'start_time' => $startTime,
+                'end_time' => $endTime,
+                'duration_minutes' => $duration,
+            ];
+        }
+
+        return $events;
+    }
+
+    /**
      * @return ?array{access_token: string, calendar_id: string}
      */
     private function getValidAccessToken(int $userId): ?array
