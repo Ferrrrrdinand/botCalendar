@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS `managed_hosts` (
   `cpanel_user` VARCHAR(100) NOT NULL,
   `api_token` VARCHAR(255) NOT NULL,
   `db_quota_mb` INT UNSIGNED NOT NULL DEFAULT 2048,
+  `last_snapshot` LONGTEXT NULL,
   `is_active` TINYINT(1) NOT NULL DEFAULT 1,
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),

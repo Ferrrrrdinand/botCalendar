@@ -712,7 +712,7 @@ final class HostingManagerService
     }
 
     /**
-     * Check all monitored sites and alert Owner via Telegram if any site is DOWN or SSL < 7 days.
+     * Check all monitored sites and hosting accounts, alerting Owner via Telegram on outages or hosting updates.
      */
     public function runAlertMonitor(): int
     {
@@ -720,14 +720,14 @@ final class HostingManagerService
             return 0;
         }
 
+        $alerts = 0;
+        $now = new DateTimeImmutable('now', $this->timezone);
+
         try {
             $sites = $this->pdo->query('SELECT * FROM monitored_sites WHERE is_active = 1')->fetchAll();
         } catch (Throwable) {
-            return 0;
+            $sites = [];
         }
-
-        $alerts = 0;
-        $now = new DateTimeImmutable('now', $this->timezone);
 
         foreach ($sites as $site) {
             $url = (string) $site['url'];
@@ -772,6 +772,227 @@ final class HostingManagerService
             }
         }
 
+        $alerts += $this->runHostChangeMonitor($now);
+
         return $alerts;
+    }
+
+    /**
+     * Detect changes/updates across all active managed_hosts (status, PHP version, DB tables/size, disk)
+     * and send a Telegram notification to Owner whenever an update is detected.
+     */
+    public function runHostChangeMonitor(DateTimeImmutable $now): int
+    {
+        if ($this->adminTelegramId <= 0) {
+            return 0;
+        }
+
+        try {
+            $this->pdo->query('SELECT last_snapshot FROM managed_hosts LIMIT 1');
+        } catch (Throwable) {
+            try {
+                $this->pdo->exec('ALTER TABLE managed_hosts ADD COLUMN last_snapshot LONGTEXT NULL');
+            } catch (Throwable) {
+                return 0;
+            }
+        }
+
+        try {
+            $hosts = $this->pdo->query(
+                'SELECT id, label, cpanel_host, cpanel_user, api_token, db_quota_mb, last_snapshot
+                 FROM managed_hosts
+                 WHERE is_active = 1
+                 ORDER BY id ASC'
+            )->fetchAll();
+        } catch (Throwable) {
+            try {
+                $hosts = $this->pdo->query(
+                    'SELECT id, label, cpanel_host, cpanel_user, api_token, 2048 AS db_quota_mb, last_snapshot
+                     FROM managed_hosts
+                     WHERE is_active = 1
+                     ORDER BY id ASC'
+                )->fetchAll();
+            } catch (Throwable) {
+                return 0;
+            }
+        }
+
+        $alerts = 0;
+        foreach ($hosts as $h) {
+            $curr = $this->collectHostSnapshot($h);
+            $prevJson = (string) ($h['last_snapshot'] ?? '');
+            $prev = $prevJson !== '' ? json_decode($prevJson, true) : null;
+
+            $quotaMb = max(2048, (int) ($h['db_quota_mb'] ?? 2048));
+            if (is_array($prev)) {
+                $changes = $this->detectHostChanges($prev, $curr, $quotaMb);
+                if ($changes !== []) {
+                    $label = htmlspecialchars((string) $h['label']);
+                    $user = htmlspecialchars((string) $h['cpanel_user']);
+                    $body = "🖥️ <b>{$label}</b> (<code>{$user}</code>)\n"
+                        . '🕒 ' . $now->format('Y-m-d H:i:s') . " WIB\n\n"
+                        . implode("\n", $changes);
+                    $msg = ResponseFormatter::card(
+                        '🔔 <b>Peringatan Update Hosting!</b>',
+                        $body,
+                        'Dipantau otomatis oleh Fernova Hosting Monitor'
+                    );
+                    try {
+                        $this->telegram->sendMessage($this->adminTelegramId, $msg);
+                        $alerts++;
+                    } catch (Throwable) {
+                    }
+                }
+            }
+
+            try {
+                $encoded = json_encode($curr, JSON_UNESCAPED_UNICODE);
+                if ($encoded !== false) {
+                    $this->pdo->prepare('UPDATE managed_hosts SET last_snapshot = :snap WHERE id = :id')
+                        ->execute(['snap' => $encoded, 'id' => (int) $h['id']]);
+                }
+            } catch (Throwable) {
+            }
+        }
+
+        return $alerts;
+    }
+
+    /**
+     * @param array<string, mixed> $h
+     * @return array<string, mixed>
+     */
+    private function collectHostSnapshot(array $h): array
+    {
+        $host = rtrim((string) $h['cpanel_host'], '/');
+        $user = (string) $h['cpanel_user'];
+        $token = (string) $h['api_token'];
+
+        try {
+            if (str_contains($host, '.php')) {
+                $agentData = $this->callHealthAgent($host, $token);
+                $dbMap = [];
+                foreach ((array) ($agentData['databases'] ?? []) as $db) {
+                    if (!is_array($db) || empty($db['name'])) {
+                        continue;
+                    }
+                    $dbMap[(string) $db['name']] = [
+                        'tables' => (int) ($db['tables'] ?? 0),
+                        'size_mb' => round((float) ($db['size_mb'] ?? 0), 2),
+                    ];
+                }
+
+                return [
+                    'status' => 'ok',
+                    'php_version' => (string) ($agentData['php_version'] ?? ''),
+                    'disk_free_gb' => isset($agentData['disk_free_gb']) ? round((float) $agentData['disk_free_gb'], 2) : null,
+                    'total_db_mb' => round((float) ($agentData['total_db_mb'] ?? 0), 2),
+                    'databases' => $dbMap,
+                ];
+            }
+
+            $dbs = $this->callCpanelUapi($host, $user, $token, 'Mysql', 'list_databases');
+            $dbMap = [];
+            $totalDbMb = 0.0;
+            foreach ((array) ($dbs['data'] ?? []) as $db) {
+                if (!is_array($db) || empty($db['database'])) {
+                    continue;
+                }
+                $sizeMb = round(((float) ($db['disk_usage'] ?? 0)) / 1048576, 2);
+                $totalDbMb += $sizeMb;
+                $dbMap[(string) $db['database']] = [
+                    'tables' => 0,
+                    'size_mb' => $sizeMb,
+                ];
+            }
+
+            return [
+                'status' => 'ok',
+                'php_version' => '',
+                'disk_free_gb' => null,
+                'total_db_mb' => round($totalDbMb, 2),
+                'databases' => $dbMap,
+            ];
+        } catch (Throwable $e) {
+            return [
+                'status' => 'error',
+                'error' => $e->getMessage(),
+            ];
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $prev
+     * @param array<string, mixed> $curr
+     * @return array<int, string>
+     */
+    private function detectHostChanges(array $prev, array $curr, int $quotaMb): array
+    {
+        $changes = [];
+        $prevStatus = (string) ($prev['status'] ?? 'ok');
+        $currStatus = (string) ($curr['status'] ?? 'ok');
+
+        if ($prevStatus !== $currStatus) {
+            if ($currStatus === 'error') {
+                $err = htmlspecialchars((string) ($curr['error'] ?? 'Tidak merespons'));
+                $changes[] = "🔴 <b>Status Hosting Bermasalah:</b> <code>{$err}</code>";
+                return $changes;
+            }
+            $changes[] = '🟢 <b>Hosting Kembali Online!</b>';
+            return $changes;
+        }
+
+        if ($currStatus === 'error') {
+            return [];
+        }
+
+        $prevPhp = (string) ($prev['php_version'] ?? '');
+        $currPhp = (string) ($curr['php_version'] ?? '');
+        if ($prevPhp !== '' && $currPhp !== '' && $prevPhp !== $currPhp) {
+            $changes[] = '🐘 <b>Versi PHP berubah:</b> <code>' . htmlspecialchars($prevPhp) . '</code> ➜ <code>' . htmlspecialchars($currPhp) . '</code>';
+        }
+
+        $prevDbs = is_array($prev['databases'] ?? null) ? $prev['databases'] : [];
+        $currDbs = is_array($curr['databases'] ?? null) ? $curr['databases'] : [];
+
+        foreach ($currDbs as $name => $info) {
+            $safeName = htmlspecialchars((string) $name);
+            if (!isset($prevDbs[$name])) {
+                $changes[] = sprintf('🆕 <b>Database baru:</b> <code>%s</code> (%d tabel, %.2f MB)', $safeName, (int) ($info['tables'] ?? 0), (float) ($info['size_mb'] ?? 0));
+                continue;
+            }
+
+            $oldTables = (int) ($prevDbs[$name]['tables'] ?? 0);
+            $newTables = (int) ($info['tables'] ?? 0);
+            if ($oldTables !== $newTables) {
+                $changes[] = sprintf('🗄️ <b>Update tabel</b> <code>%s</code>: %d ➜ %d tabel', $safeName, $oldTables, $newTables);
+            }
+
+            $oldSize = (float) ($prevDbs[$name]['size_mb'] ?? 0);
+            $newSize = (float) ($info['size_mb'] ?? 0);
+            if (abs($newSize - $oldSize) >= 5.0) {
+                $changes[] = sprintf('📈 <b>Ukuran DB</b> <code>%s</code>: %.2f MB ➜ %.2f MB', $safeName, $oldSize, $newSize);
+            }
+        }
+
+        foreach ($prevDbs as $name => $_info) {
+            if (!isset($currDbs[$name])) {
+                $changes[] = '🗑️ <b>Database dihapus:</b> <code>' . htmlspecialchars((string) $name) . '</code>';
+            }
+        }
+
+        $prevTotalDb = (float) ($prev['total_db_mb'] ?? 0);
+        $currTotalDb = (float) ($curr['total_db_mb'] ?? 0);
+        if ($currTotalDb >= ($quotaMb * 0.8) && $prevTotalDb < ($quotaMb * 0.8)) {
+            $changes[] = sprintf('⚠️ <b>Kuota DB >= 80%%:</b> <code>%.2f MB / %d MB (2 GB)</code>', $currTotalDb, $quotaMb);
+        }
+
+        $prevDisk = $prev['disk_free_gb'] ?? null;
+        $currDisk = $curr['disk_free_gb'] ?? null;
+        if (is_numeric($prevDisk) && is_numeric($currDisk) && abs((float) $currDisk - (float) $prevDisk) >= 5.0) {
+            $changes[] = sprintf('💾 <b>Disk bebas berubah:</b> <code>%.2f GB</code> ➜ <code>%.2f GB</code>', (float) $prevDisk, (float) $currDisk);
+        }
+
+        return $changes;
     }
 }
