@@ -352,11 +352,87 @@ final class TelegramKeyboard
         return [
             'inline_keyboard' => [
                 [
+                    ['text' => '➕ Tambah Pemasukan', 'callback_data' => '/fin_add_income'],
+                    ['text' => '➖ Tambah Pengeluaran', 'callback_data' => '/fin_add_expense'],
+                ],
+                [
                     ['text' => '🗑️ Hapus Transaksi Terakhir', 'callback_data' => '/deltrans'],
                 ],
                 [
                     ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
                     ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function financeAmountKeyboard(string $type): array
+    {
+        if ($type === 'income') {
+            return [
+                'inline_keyboard' => [
+                    [
+                        ['text' => '💵 50rb', 'callback_data' => '50rb'],
+                        ['text' => '💵 100rb', 'callback_data' => '100rb'],
+                        ['text' => '💵 500rb', 'callback_data' => '500rb'],
+                        ['text' => '💵 1jt', 'callback_data' => '1jt'],
+                    ],
+                    [
+                        ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                    ],
+                ],
+            ];
+        }
+
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '💸 10rb', 'callback_data' => '10rb'],
+                    ['text' => '💸 25rb', 'callback_data' => '25rb'],
+                    ['text' => '💸 50rb', 'callback_data' => '50rb'],
+                    ['text' => '💸 100rb', 'callback_data' => '100rb'],
+                ],
+                [
+                    ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function financeCategoryKeyboard(string $type): array
+    {
+        if ($type === 'income') {
+            return [
+                'inline_keyboard' => [
+                    [
+                        ['text' => '💼 Proyek', 'callback_data' => 'Proyek'],
+                        ['text' => '💰 Gaji / Saku', 'callback_data' => 'Gaji / Saku'],
+                        ['text' => '🎁 Bonus', 'callback_data' => 'Bonus'],
+                    ],
+                    [
+                        ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                    ],
+                ],
+            ];
+        }
+
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🍜 Makan', 'callback_data' => 'Makan'],
+                    ['text' => '☕ Minum / Kopi', 'callback_data' => 'Kopi'],
+                    ['text' => '⛽ Bensin', 'callback_data' => 'Bensin'],
+                ],
+                [
+                    ['text' => '🛒 Belanja', 'callback_data' => 'Belanja'],
+                    ['text' => '🏠 Kos / Tagihan', 'callback_data' => 'Tagihan'],
+                    ['text' => '❌ Batal', 'callback_data' => 'batal'],
                 ],
             ],
         ];

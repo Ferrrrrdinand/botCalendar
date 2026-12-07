@@ -221,6 +221,7 @@ final class SecretaryService
     private function processUserMessage(array $user, int $chatId, string $text): string
     {
         $userId = (int) $user['id'];
+        $user['active_chat_id'] = $chatId;
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
@@ -242,7 +243,7 @@ final class SecretaryService
                     return (string) $followUp['prompt'];
                 }
                 if ($followUp['status'] === 'needs_more') {
-                    $this->lastReplyMarkup = $this->keyboardForMissingField($followUp['awaiting_field'] ?? null);
+                    $this->lastReplyMarkup = $this->keyboardForMissingField($followUp['awaiting_field'] ?? null, $followUp['entities'] ?? []);
                     return (string) $followUp['prompt'];
                 }
                 // Completed! Execute the intent with merged entities
@@ -277,13 +278,16 @@ final class SecretaryService
     }
 
     /**
+     * @param array<string, mixed> $entities
      * @return array<string, mixed>
      */
-    private function keyboardForMissingField(?string $field): array
+    private function keyboardForMissingField(?string $field, array $entities = []): array
     {
         return match ($field) {
             'event_date' => TelegramKeyboard::quickDateInlineKeyboard(),
             'start_time' => TelegramKeyboard::quickTimeInlineKeyboard(),
+            'finance_entry' => TelegramKeyboard::financeAmountKeyboard((string) ($entities['type'] ?? 'expense')),
+            'finance_desc' => TelegramKeyboard::financeCategoryKeyboard((string) ($entities['type'] ?? 'expense')),
             default => TelegramKeyboard::cancelInlineKeyboard(),
         };
     }
@@ -299,6 +303,7 @@ final class SecretaryService
 
         $isOwner = $this->isOwner($user);
 
+        $chatId = (int) ($user['active_chat_id'] ?? $user['telegram_id'] ?? 0);
         $groupChatId = ($chatId < 0) ? $chatId : null;
         $user['active_group_chat_id'] = $groupChatId;
 
@@ -319,7 +324,7 @@ final class SecretaryService
             IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::DAILY_SUMMARY => $this->handleDailySummary($user, $now),
             IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
-            IntentDetector::FINANCE => $this->handleFinance($userId, $rawText, $now),
+            IntentDetector::FINANCE => $this->handleFinance($user, $rawText, $now, $entities),
             IntentDetector::SYNC_ILMU => $this->handleSyncIlmu($user, $rawText, $now),
             IntentDetector::GROUP_ADMIN => $this->handleGroupAdmin($user, $rawText),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
@@ -1034,19 +1039,65 @@ final class SecretaryService
         );
     }
 
-    private function handleFinance(int $userId, string $rawText, DateTimeImmutable $now): string
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function handleFinance(array $user, string $rawText, DateTimeImmutable $now, array $entities = []): string
     {
         if ($this->transactionRepo === null) {
             return '⚠️ Fitur keuangan belum aktif.';
         }
 
+        $userId = (int) $user['id'];
+        $chatId = (int) ($user['active_chat_id'] ?? $user['telegram_id'] ?? $userId);
         $trimmed = trim($rawText);
-        if (mb_strtolower($trimmed) === '/deltrans') {
+        $lower = mb_strtolower($trimmed);
+
+        if ($lower === '/deltrans') {
             $deleted = $this->transactionRepo->deleteLast($userId);
             $this->lastReplyMarkup = TelegramKeyboard::financeInlineKeyboard();
             return ResponseFormatter::card(
                 $deleted ? '🗑️ <b>Transaksi Terakhir Dihapus!</b>' : '⚠️ <b>Tidak Ada Transaksi</b>',
                 $deleted ? 'Catatan transaksi terakhir berhasil dihapus.' : 'Belum ada transaksi untuk dihapus.'
+            );
+        }
+
+        if ($lower === '/fin_add_income' || $lower === '/fin_add_expense') {
+            $type = $lower === '/fin_add_income' ? 'income' : 'expense';
+            $this->contextManager->startCustomContext($userId, $chatId, IntentDetector::FINANCE, ['type' => $type], 'finance_entry', $now);
+            $this->lastReplyMarkup = TelegramKeyboard::financeAmountKeyboard($type);
+            $label = $type === 'income' ? '💵 Pemasukan' : '💸 Pengeluaran';
+            $example = $type === 'income' ? '500rb proyek desain' : '25rb makan siang';
+            return ResponseFormatter::card(
+                ($type === 'income' ? '➕ <b>Tambah Pemasukan</b>' : '➖ <b>Tambah Pengeluaran</b>'),
+                "Silakan pilih nominal di bawah atau ketik langsung nominal & keterangannya.\n\n"
+                . "Contoh: <code>{$example}</code>\n"
+                . "Atau ketik nominalnya saja (misal: <code>50rb</code>) lalu pilih kategorinya.",
+                "Tipe: {$label} • Ketik /batal untuk membatalkan"
+            );
+        }
+
+        if (!empty($entities['amount']) && !empty($entities['type'])) {
+            $type = (string) $entities['type'];
+            $amount = (int) $entities['amount'];
+            $description = (string) ($entities['description'] ?? ($type === 'income' ? 'Pemasukan' : 'Pengeluaran'));
+            $today = $now->format('Y-m-d');
+            $this->transactionRepo->create($userId, $type, $amount, $description, $today);
+            $monthSum = $this->transactionRepo->getSummaryByDateRange(
+                $userId,
+                $now->format('Y-m-01'),
+                $now->format('Y-m-t')
+            );
+            $this->lastReplyMarkup = TelegramKeyboard::financeInlineKeyboard();
+            $icon = $type === 'income' ? '💵 Pemasukan' : '💸 Pengeluaran';
+            $rp = 'Rp ' . number_format($amount, 0, ',', '.');
+            $saldo = 'Rp ' . number_format($monthSum['balance'], 0, ',', '.');
+
+            return ResponseFormatter::card(
+                '💰 <b>Transaksi Dicatat!</b>',
+                "{$icon}: <b>{$rp}</b>\n📝 Keterangan: " . htmlspecialchars($description)
+                . "\n\n📊 Saldo Bulan Ini: <b>{$saldo}</b>"
             );
         }
 

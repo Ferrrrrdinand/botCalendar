@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\NLP\FinanceParser;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
 use App\Repository\ContextRepository;
@@ -63,6 +64,57 @@ final class ContextManager
 
         $pending = $context['pending_entities'];
         $awaiting = $context['awaiting_field'];
+
+        // Handle multi-turn Finance entry (amount -> description)
+        if ($context['intent'] === IntentDetector::FINANCE) {
+            if ($awaiting === 'finance_entry') {
+                $parsed = (new FinanceParser())->parseEntryWithKnownType($message);
+                if ($parsed === null) {
+                    return [
+                        'status' => 'needs_more',
+                        'intent' => IntentDetector::FINANCE,
+                        'entities' => $pending,
+                        'awaiting_field' => 'finance_entry',
+                        'prompt' => '⚠️ Format nominal belum terbaca. Ketik misalnya <code>25rb makan siang</code> atau pilih tombol nominal.',
+                    ];
+                }
+                $pending['amount'] = $parsed['amount'];
+                if ($parsed['description'] !== null) {
+                    $pending['description'] = $parsed['description'];
+                    $this->contextRepo->clear($userId, $chatId);
+                    return [
+                        'status' => 'completed',
+                        'intent' => IntentDetector::FINANCE,
+                        'entities' => $pending,
+                        'awaiting_field' => null,
+                        'prompt' => null,
+                    ];
+                }
+                $expiresAt = $now->modify("+{$this->ttlMinutes} minutes")->format('Y-m-d H:i:s');
+                $this->contextRepo->upsert($userId, $chatId, IntentDetector::FINANCE, $pending, 'finance_desc', $expiresAt);
+                $rp = 'Rp ' . number_format($parsed['amount'], 0, ',', '.');
+                return [
+                    'status' => 'needs_more',
+                    'intent' => IntentDetector::FINANCE,
+                    'entities' => $pending,
+                    'awaiting_field' => 'finance_desc',
+                    'prompt' => "📝 <b>Keterangan untuk {$rp}?</b>\n<i>Ketik keterangannya atau pilih kategori di bawah:</i>",
+                ];
+            }
+
+            if ($awaiting === 'finance_desc') {
+                $pending['description'] = trim($message);
+                $this->contextRepo->clear($userId, $chatId);
+                return [
+                    'status' => 'completed',
+                    'intent' => IntentDetector::FINANCE,
+                    'entities' => $pending,
+                    'awaiting_field' => null,
+                    'prompt' => null,
+                ];
+            }
+        }
+
         $extracted = $this->nlp->extractEntitiesOnly($message, $context['intent'], $now);
 
         // Merge newly extracted entities into pending entities
@@ -144,6 +196,22 @@ final class ContextManager
     ): ?string {
         $res = $this->startContextWithField($userId, $chatId, $intent, $entities, $reference);
         return $res['prompt'] ?? null;
+    }
+
+    /**
+     * @param array<string, mixed> $pendingEntities
+     */
+    public function startCustomContext(
+        int $userId,
+        int $chatId,
+        string $intent,
+        array $pendingEntities,
+        string $awaitingField,
+        ?DateTimeImmutable $reference = null
+    ): void {
+        $now = $reference ?? new DateTimeImmutable('now', $this->timezone);
+        $expiresAt = $now->modify("+{$this->ttlMinutes} minutes")->format('Y-m-d H:i:s');
+        $this->contextRepo->upsert($userId, $chatId, $intent, $pendingEntities, $awaitingField, $expiresAt);
     }
 
     public function clear(int $userId, int $chatId): void

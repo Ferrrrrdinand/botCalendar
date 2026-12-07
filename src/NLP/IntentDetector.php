@@ -102,7 +102,7 @@ final class IntentDetector
         if (preg_match('/^\/(notes?|delnote|catatan)\b/u', $raw) || str_contains($raw, '📒 catatan') || preg_match('/^(catatan|note)\s*:/iu', $raw)) {
             return self::MANAGE_NOTES;
         }
-        if (preg_match('/^\/(keuangan|finance|deltrans)\b/u', $raw) || str_contains($raw, '💰 keuangan')) {
+        if (preg_match('/^\/(keuangan|finance|deltrans|fin_add_income|fin_add_expense)\b/u', $raw) || str_contains($raw, '💰 keuangan')) {
             return self::FINANCE;
         }
         if (preg_match('/^\/ilmu(_sync)?\b/u', $raw) || str_contains($raw, '🎓 sync ilmu2')) {

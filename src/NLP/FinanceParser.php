@@ -72,4 +72,39 @@ final class FinanceParser
             'description' => mb_strtoupper(mb_substr($desc, 0, 1)) . mb_substr($desc, 1),
         ];
     }
+
+    /**
+     * Parse amount + optional description when user is already inside a Finance context.
+     *
+     * @return ?array{amount: int, description: ?string}
+     */
+    public function parseEntryWithKnownType(string $input): ?array
+    {
+        $text = trim((string) preg_replace('/\s+/u', ' ', $input));
+        $lower = mb_strtolower($text);
+
+        if (!preg_match('/(?:rp\.?\s*)?(\d+(?:[.,]\d{1,3})*)\s*(rb|ribu|k|jt|juta)?\b/iu', $lower, $m)) {
+            return null;
+        }
+
+        $rawNum = $m[1];
+        $unit = mb_strtolower($m[2] ?? '');
+        if ($unit === 'jt' || $unit === 'juta') {
+            $amount = (int) round((float) str_replace(',', '.', $rawNum) * 1000000);
+        } elseif ($unit === 'rb' || $unit === 'ribu' || $unit === 'k') {
+            $amount = (int) round((float) str_replace(',', '.', $rawNum) * 1000);
+        } else {
+            $amount = (int) preg_replace('/[.,]/', '', $rawNum);
+        }
+
+        if ($amount <= 0) {
+            return null;
+        }
+
+        $desc = trim((string) preg_replace('/' . preg_quote($m[0], '/') . '/iu', '', $text, 1), " \t\n\r\0\x0B,-:");
+        return [
+            'amount' => $amount,
+            'description' => $desc !== '' ? (mb_strtoupper(mb_substr($desc, 0, 1)) . mb_substr($desc, 1)) : null,
+        ];
+    }
 }
