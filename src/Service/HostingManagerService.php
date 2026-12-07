@@ -123,14 +123,33 @@ final class HostingManagerService
     public function getDatabaseStats(): string
     {
         $tables = ['users', 'schedules', 'reminders', 'conversation_contexts', 'google_tokens', 'oauth_states', 'activity_logs'];
-        $lines = ["🗄️ <b>Statistik Database MySQL</b>\n"];
+        $lines = ["🗄️ <b>Statistik Database MySQL (Kuota 2 GB / Hosting)</b>\n"];
+
+        $localDbName = 'Bot Lokal';
+        $localSizeMb = 0.0;
+        try {
+            $row = $this->pdo->query(
+                'SELECT DATABASE() AS db_name,
+                        ROUND(COALESCE(SUM(data_length + index_length), 0) / 1048576, 2) AS size_mb
+                 FROM information_schema.TABLES
+                 WHERE table_schema = DATABASE()'
+            )->fetch();
+            if (is_array($row)) {
+                $localDbName = (string) ($row['db_name'] ?? 'Bot Lokal');
+                $localSizeMb = (float) ($row['size_mb'] ?? 0);
+            }
+        } catch (Throwable) {
+        }
+
+        $lines[] = '🏠 <b>Database Bot Utama</b> (<code>' . htmlspecialchars($localDbName) . '</code>)';
+        $lines[] = sprintf('   💾 Pemakaian: <code>%.2f MB / 2048 MB (2 GB)</code>', $localSizeMb);
 
         foreach ($tables as $table) {
             try {
                 $count = (int) $this->pdo->query("SELECT COUNT(*) FROM `{$table}`")->fetchColumn();
-                $lines[] = "• <code>{$table}</code>: <b>{$count}</b> baris";
+                $lines[] = "   • <code>{$table}</code>: <b>{$count}</b> baris";
             } catch (Throwable) {
-                $lines[] = "• <code>{$table}</code>: <i>error</i>";
+                $lines[] = "   • <code>{$table}</code>: <i>error</i>";
             }
         }
 
@@ -139,14 +158,106 @@ final class HostingManagerService
             $pendingRem = (int) $this->pdo->query('SELECT COUNT(*) FROM reminders WHERE is_sent = 0')->fetchColumn();
             $googleUsers = (int) $this->pdo->query('SELECT COUNT(*) FROM users WHERE google_connected = 1')->fetchColumn();
 
-            $lines[] = '';
-            $lines[] = "📌 Jadwal Aktif: <b>{$activeSchedules}</b>";
-            $lines[] = "⏰ Pengingat Antre: <b>{$pendingRem}</b>";
-            $lines[] = "☁️ User Terhubung Google: <b>{$googleUsers}</b>";
+            $lines[] = "   📌 Jadwal Aktif: <b>{$activeSchedules}</b> | ⏰ Antre: <b>{$pendingRem}</b> | ☁️ Google: <b>{$googleUsers}</b>";
+        } catch (Throwable) {
+        }
+
+        // Per-hosting databases from managed_hosts
+        try {
+            $hosts = $this->fetchManagedHosts();
+            if ($hosts !== []) {
+                $lines[] = "\n🏢 <b>Database Setiap Hosting &amp; Domain (Target 2 GB)</b>";
+                foreach ($hosts as $h) {
+                    $lines[] = $this->formatHostDatabaseSummary($h);
+                }
+            }
         } catch (Throwable) {
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function fetchManagedHosts(): array
+    {
+        try {
+            return $this->pdo->query(
+                'SELECT label, cpanel_host, cpanel_user, api_token, db_quota_mb
+                 FROM managed_hosts
+                 WHERE is_active = 1
+                 ORDER BY id ASC'
+            )->fetchAll();
+        } catch (Throwable) {
+            return $this->pdo->query(
+                'SELECT label, cpanel_host, cpanel_user, api_token, 2048 AS db_quota_mb
+                 FROM managed_hosts
+                 WHERE is_active = 1
+                 ORDER BY id ASC'
+            )->fetchAll();
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $h
+     */
+    private function formatHostDatabaseSummary(array $h): string
+    {
+        $label = htmlspecialchars((string) $h['label']);
+        $host = rtrim((string) $h['cpanel_host'], '/');
+        $user = htmlspecialchars((string) $h['cpanel_user']);
+        $token = (string) $h['api_token'];
+        $quotaMb = max(2048, (int) ($h['db_quota_mb'] ?? 2048));
+        $quotaGb = round($quotaMb / 1024, 1);
+
+        try {
+            if (str_contains($host, '.php')) {
+                $agentData = $this->callHealthAgent($host, $token);
+                $dbs = is_array($agentData['databases'] ?? null) ? $agentData['databases'] : [];
+                $totalMb = (float) ($agentData['total_db_mb'] ?? 0);
+
+                if ($dbs === []) {
+                    return "\n🟡 <b>{$label}</b> (<code>{$user}</code>)\n"
+                        . "   🎯 Kuota DB: <code>{$quotaMb} MB ({$quotaGb} GB)</code>\n"
+                        . "   ℹ️ Agent belum mengirim daftar DB (update <code>hosting-agent.php</code> di hosting ini).";
+                }
+
+                $out = [
+                    "\n🟢 <b>{$label}</b> (<code>{$user}</code>)",
+                    sprintf('   💾 Total DB: <code>%.2f MB / %d MB (%.1f GB)</code>', $totalMb, $quotaMb, $quotaGb),
+                ];
+                foreach ($dbs as $db) {
+                    $dbName = htmlspecialchars((string) ($db['name'] ?? '-'));
+                    $sizeMb = (float) ($db['size_mb'] ?? 0);
+                    $tblCount = (int) ($db['tables'] ?? 0);
+                    $out[] = sprintf('   • <code>%s</code>: <b>%.2f MB</b> (%d tabel)', $dbName, $sizeMb, $tblCount);
+                }
+                return implode("\n", $out);
+            }
+
+            $dbs = $this->callCpanelUapi($host, (string) $h['cpanel_user'], $token, 'Mysql', 'list_databases');
+            $items = is_array($dbs['data'] ?? null) ? $dbs['data'] : [];
+            $totalMb = 0.0;
+            $dbLines = [];
+
+            foreach ($items as $db) {
+                $dbName = htmlspecialchars((string) ($db['database'] ?? '-'));
+                $bytes = (float) ($db['disk_usage'] ?? 0);
+                $sizeMb = $bytes / 1048576;
+                $totalMb += $sizeMb;
+                $dbLines[] = sprintf('   • <code>%s</code>: <b>%.2f MB</b>', $dbName, $sizeMb);
+            }
+
+            $header = "\n🟢 <b>{$label}</b> (<code>{$user}</code>)\n"
+                . sprintf('   💾 Total DB: <code>%.2f MB / %d MB (%.1f GB)</code> (%d DB)', $totalMb, $quotaMb, $quotaGb, count($items));
+
+            return $dbLines !== [] ? ($header . "\n" . implode("\n", $dbLines)) : ($header . "\n   • Belum ada database");
+        } catch (Throwable $e) {
+            return "\n🔴 <b>{$label}</b> (<code>{$user}</code>)\n"
+                . "   🎯 Kuota DB: <code>{$quotaMb} MB ({$quotaGb} GB)</code>\n"
+                . '   ⚠️ ' . htmlspecialchars($e->getMessage());
+        }
     }
 
     public function pullUpdates(): string

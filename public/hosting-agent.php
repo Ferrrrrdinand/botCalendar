@@ -25,6 +25,33 @@ if ($expectedKey === '' || !hash_equals($expectedKey, $providedKey)) {
 $free = @disk_free_space(__DIR__);
 $total = @disk_total_space(__DIR__);
 
+$databases = [];
+$totalDbMb = 0.0;
+try {
+    $pdo = $container->pdo();
+    $rows = $pdo->query(
+        "SELECT table_schema AS db_name,
+                ROUND(COALESCE(SUM(data_length + index_length), 0) / 1048576, 2) AS size_mb,
+                COUNT(*) AS table_count
+         FROM information_schema.TABLES
+         WHERE table_schema NOT IN ('information_schema', 'mysql', 'performance_schema', 'sys')
+         GROUP BY table_schema
+         ORDER BY size_mb DESC"
+    )->fetchAll();
+
+    foreach ($rows as $row) {
+        $sizeMb = round((float) ($row['size_mb'] ?? 0), 2);
+        $totalDbMb += $sizeMb;
+        $databases[] = [
+            'name' => (string) ($row['db_name'] ?? ''),
+            'size_mb' => $sizeMb,
+            'tables' => (int) ($row['table_count'] ?? 0),
+        ];
+    }
+} catch (Throwable) {
+    $databases = [];
+}
+
 echo json_encode([
     'ok' => true,
     'php_version' => PHP_VERSION,
@@ -32,4 +59,7 @@ echo json_encode([
     'disk_free_gb' => $free !== false ? round($free / 1073741824, 2) : null,
     'disk_total_gb' => $total !== false ? round($total / 1073741824, 2) : null,
     'hostname' => gethostname() ?: 'unknown',
+    'db_quota_mb' => 2048,
+    'total_db_mb' => round($totalDbMb, 2),
+    'databases' => $databases,
 ]);
