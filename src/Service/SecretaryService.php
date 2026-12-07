@@ -729,11 +729,35 @@ final class SecretaryService
         $cmd = mb_strtolower(trim($rawText));
 
         if ($cmd === '/kuliah_all') {
-            $items = $this->scheduleRepo->findByCategory($userId, 'class', $now->format('Y-m-d'), 20);
+            $start = $now->format('Y-m-d');
+            $end = $now->modify('+6 days')->format('Y-m-d');
+            $items = $this->scheduleRepo->findByCategoryAndDateRange($userId, 'class', $start, $end);
             if ($items === []) {
-                return "🎓 <b>Jadwal Kuliah Mendatang</b>\n\nBelum ada jadwal kuliah tercatat.\n<i>Kirim foto KRS atau ketik: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
+                return "🎓 <b>Jadwal Kuliah 1 Minggu</b>\n\nBelum ada jadwal kuliah tercatat dalam 7 hari ke depan.\n<i>Contoh: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
             }
-            return $this->formatScheduleList('🎓 <b>Semua Jadwal Kuliah Mendatang</b>', $items, true);
+
+            $grouped = [];
+            foreach ($items as $item) {
+                $grouped[(string) $item['event_date']][] = $item;
+            }
+
+            $blocks = [];
+            foreach ($grouped as $date => $dayItems) {
+                $dayLines = ['📅 <b>' . $this->formatDateIndonesian($date) . '</b>'];
+                foreach ($dayItems as $item) {
+                    $time = substr((string) $item['start_time'], 0, 5) . ' - ' . substr((string) $item['end_time'], 0, 5);
+                    $loc = !empty($item['location']) ? "\n   📍 " . htmlspecialchars((string) $item['location']) : '';
+                    $dayLines[] = '• 🎓 <b>' . htmlspecialchars((string) $item['title']) . "</b> ({$time} WIB){$loc}";
+                }
+                $blocks[] = implode("\n", $dayLines);
+            }
+
+            $rangeLabel = $this->formatDateIndonesian($start) . ' – ' . $this->formatDateIndonesian($end);
+            return ResponseFormatter::card(
+                '🗓️ <b>Jadwal Kuliah 1 Minggu</b>',
+                implode("\n\n", $blocks),
+                $rangeLabel
+            );
         }
 
         if ($cmd === '/kuliah_today') {
