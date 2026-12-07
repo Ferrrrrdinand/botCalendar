@@ -160,10 +160,61 @@ final class HostingManagerService
         $code = 1;
         @exec('cd ' . escapeshellarg($basePath) . ' && git pull origin main 2>&1', $out, $code);
 
-        $outputText = htmlspecialchars(mb_substr(implode("\n", $out), 0, 1500));
+        $outputText = htmlspecialchars(mb_substr(implode("\n", $out), 0, 1200));
         $status = $code === 0 ? '✅ <b>Update Berhasil!</b>' : "⚠️ <b>Update Selesai (Exit {$code})</b>";
+        $broadcastInfo = $code === 0 ? ("\n\n" . $this->broadcastUpdateToAllChats()) : '';
 
-        return "{$status}\n\n<pre>{$outputText}</pre>";
+        return "{$status}\n\n<pre>{$outputText}</pre>{$broadcastInfo}";
+    }
+
+    public function broadcastUpdateToAllChats(string $customMessage = ''): string
+    {
+        try {
+            $chats = $this->pdo->query('SELECT chat_id, chat_type, title FROM known_chats WHERE is_active = 1')->fetchAll();
+        } catch (Throwable) {
+            return '⚠️ Tabel <code>known_chats</code> belum dimigrasi.';
+        }
+
+        if ($chats === []) {
+            return 'ℹ️ Belum ada chat/grup aktif yang tercatat.';
+        }
+
+        $sentPrivate = 0;
+        $sentGroup = 0;
+        $failed = 0;
+
+        $msg = $customMessage !== '' ? $customMessage : ResponseFormatter::card(
+            '🔄 <b>Bot Telah Diperbarui!</b>',
+            'Menu tombol &amp; fitur terbaru sudah aktif. Gunakan tombol di bawah layar untuk mengakses seluruh fitur.',
+            'Berlaku untuk chat pribadi maupun grup.'
+        );
+
+        foreach ($chats as $c) {
+            $cid = (int) $c['chat_id'];
+            $isGroup = ($cid < 0) || ($c['chat_type'] !== 'private');
+            $isOwnerPrivate = !$isGroup && ($cid === $this->adminTelegramId);
+
+            try {
+                $this->telegram->sendMessage(
+                    $cid,
+                    $msg,
+                    'HTML',
+                    TelegramKeyboard::mainMenuReplyKeyboard($isOwnerPrivate)
+                );
+                if ($isGroup) {
+                    $sentGroup++;
+                } else {
+                    $sentPrivate++;
+                }
+            } catch (Throwable) {
+                $failed++;
+            }
+        }
+
+        return "📢 <b>Broadcast Update Selesai:</b>\n"
+            . "• Chat Pribadi: <b>{$sentPrivate}</b>\n"
+            . "• Grup Telegram: <b>{$sentGroup}</b>\n"
+            . "• Gagal: <b>{$failed}</b>";
     }
 
     public function getErrorLogs(): string

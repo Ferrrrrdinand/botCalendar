@@ -43,9 +43,43 @@ if (!is_array($update)) {
 try {
     $telegram = $container->telegram();
     $secretary = $container->secretary();
+    $pdo = $container->pdo();
+
+    // Track every private & group chat automatically
+    $recordChat = static function (\PDO $pdo, array $chat, bool $active = true): void {
+        $cid = (int) ($chat['id'] ?? 0);
+        if ($cid === 0) {
+            return;
+        }
+        $type = (string) ($chat['type'] ?? ($cid < 0 ? 'group' : 'private'));
+        $title = (string) ($chat['title'] ?? $chat['first_name'] ?? $chat['username'] ?? '');
+        try {
+            $stmt = $pdo->prepare(
+                'INSERT INTO known_chats (chat_id, chat_type, title, is_active)
+                 VALUES (:cid, :ctype, :title, :active)
+                 ON DUPLICATE KEY UPDATE chat_type = VALUES(chat_type), title = VALUES(title), is_active = VALUES(is_active)'
+            );
+            $stmt->execute([
+                'cid' => $cid,
+                'ctype' => $type,
+                'title' => $title !== '' ? $title : null,
+                'active' => $active ? 1 : 0,
+            ]);
+        } catch (Throwable) {
+        }
+    };
+
+    if (isset($update['my_chat_member']['chat'])) {
+        $status = (string) ($update['my_chat_member']['new_chat_member']['status'] ?? 'member');
+        $isActive = !in_array($status, ['left', 'kicked'], true);
+        $recordChat($pdo, $update['my_chat_member']['chat'], $isActive);
+    }
 
     if (isset($update['callback_query'])) {
         $cq = $update['callback_query'];
+        if (isset($cq['message']['chat'])) {
+            $recordChat($pdo, $cq['message']['chat'], true);
+        }
         $telegram->answerCallbackQuery((string) $cq['id']);
         $chatId = (int) ($cq['message']['chat']['id'] ?? 0);
         $userId = (int) ($cq['from']['id'] ?? 0);
@@ -63,6 +97,7 @@ try {
         }
     } elseif (isset($update['message']['text'])) {
         $msg = $update['message'];
+        $recordChat($pdo, $msg['chat'] ?? [], true);
         $chatId = (int) $msg['chat']['id'];
         $from = $msg['from'] ?? [];
         $telegramUserId = (int) ($from['id'] ?? $chatId);
@@ -80,6 +115,7 @@ try {
         $telegram->sendMessage($chatId, $res['text'], 'HTML', $res['reply_markup']);
     } elseif (isset($update['message']['photo']) && is_array($update['message']['photo'])) {
         $msg = $update['message'];
+        $recordChat($pdo, $msg['chat'] ?? [], true);
         $chatId = (int) $msg['chat']['id'];
         $from = $msg['from'] ?? [];
         $telegramUserId = (int) ($from['id'] ?? $chatId);

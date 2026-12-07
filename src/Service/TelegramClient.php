@@ -99,7 +99,7 @@ final class TelegramClient
     {
         $payload = [
             'url' => $url,
-            'allowed_updates' => ['message', 'callback_query'],
+            'allowed_updates' => ['message', 'callback_query', 'my_chat_member'],
         ];
         if ($secretToken !== '') {
             $payload['secret_token'] = $secretToken;

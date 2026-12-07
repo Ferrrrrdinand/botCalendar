@@ -860,6 +860,7 @@ final class SecretaryService
             '/server_cron' => $this->hostingManager->runCronNow(),
             '/server_clean' => $this->hostingManager->cleanupDatabase(),
             '/server_backup' => $this->hostingManager->sendDatabaseBackup((int) ($user['chat_id'] ?: $tgId)),
+            '/server_broadcast' => $this->hostingManager->broadcastUpdateToAllChats(),
             '/server_users' => $this->hostingManager->listUsers(),
             default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server &amp; multi-hosting pada tombol di bawah ini:</i>",
         };

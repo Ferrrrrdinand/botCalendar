@@ -122,6 +122,7 @@ final class TelegramKeyboard
                 ],
                 [
                     ['text' => '📦 Backup DB', 'callback_data' => '/server_backup'],
+                    ['text' => '📢 Update Semua Chat', 'callback_data' => '/server_broadcast'],
                     ['text' => '👥 Daftar User', 'callback_data' => '/server_users'],
                 ],
                 [
