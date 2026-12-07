@@ -31,7 +31,6 @@ final class TelegramKeyboard
                 [
                     ['text' => '➕ Tambah Jadwal'],
                     ['text' => '➕ Tambah Tugas'],
-                    ['text' => '📷 Scan Kuliah'],
                 ],
                 [
                     ['text' => '📊 Ringkasan'],
@@ -72,7 +71,6 @@ final class TelegramKeyboard
                 [
                     ['text' => '➕ Tambah Jadwal', 'callback_data' => '/add'],
                     ['text' => '➕ Tambah Tugas', 'callback_data' => '➕ Tambah Tugas'],
-                    ['text' => '📷 Scan Kuliah', 'callback_data' => '📷 Scan Kuliah'],
                 ],
                 [
                     ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
@@ -136,7 +134,6 @@ final class TelegramKeyboard
                     ['text' => '🗓️ Semua Kuliah', 'callback_data' => '/kuliah_all'],
                 ],
                 [
-                    ['text' => '📷 Scan Foto KRS', 'callback_data' => '📷 Scan Kuliah'],
                     ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
