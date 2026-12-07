@@ -322,6 +322,19 @@ final class HostingManagerService
             $token = (string) $h['api_token'];
 
             try {
+                // Mode 1: Lightweight PHP Health Agent URL (when cPanel API Tokens are disabled on shared hosting)
+                if (str_contains($host, '.php')) {
+                    $agentData = $this->callHealthAgent($host, $token);
+                    $free = $agentData['disk_free_gb'] ?? '-';
+                    $total = $agentData['disk_total_gb'] ?? '-';
+                    $php = htmlspecialchars((string) ($agentData['php_version'] ?? '-'));
+                    $lines[] = "🟢 <b>{$label}</b> (<code>{$user}</code>)\n"
+                        . "   💾 Disk Bebas: <code>{$free} GB / {$total} GB</code>\n"
+                        . "   🐘 PHP: <code>{$php}</code> | 🕒 <code>" . htmlspecialchars((string) ($agentData['server_time'] ?? '-')) . '</code>';
+                    continue;
+                }
+
+                // Mode 2: Native cPanel UAPI
                 $quota = $this->callCpanelUapi($host, $user, $token, 'Quota', 'get_quota_info');
                 $domains = $this->callCpanelUapi($host, $user, $token, 'DomainInfo', 'list_domains');
                 $dbs = $this->callCpanelUapi($host, $user, $token, 'Mysql', 'list_databases');
@@ -349,6 +362,39 @@ final class HostingManagerService
         }
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function callHealthAgent(string $agentUrl, string $key): array
+    {
+        $sep = str_contains($agentUrl, '?') ? '&' : '?';
+        $url = $agentUrl . $sep . 'key=' . urlencode($key);
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 6,
+            CURLOPT_CONNECTTIMEOUT => 4,
+            CURLOPT_FOLLOWLOCATION => true,
+        ]);
+
+        $res = curl_exec($ch);
+        $err = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($res === false || $code >= 400) {
+            throw new \RuntimeException("Agent HTTP {$code}: " . ($err ?: 'akses ditolak'));
+        }
+
+        $decoded = json_decode($res, true);
+        if (!is_array($decoded) || empty($decoded['ok'])) {
+            throw new \RuntimeException('Respon agent tidak valid');
+        }
+
+        return $decoded;
     }
 
     /**
