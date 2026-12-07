@@ -773,6 +773,7 @@ final class SecretaryService
             '/server_status' => $this->hostingManager->getServerStatus(),
             '/server_db' => $this->hostingManager->getDatabaseStats(),
             '/server_pull' => $this->hostingManager->pullUpdates(),
+            '/server_activity' => $this->hostingManager->getActivityLogs(),
             '/server_logs' => $this->hostingManager->getErrorLogs(),
             '/server_cron' => $this->hostingManager->runCronNow(),
             '/server_clean' => $this->hostingManager->cleanupDatabase(),

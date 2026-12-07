@@ -159,6 +159,31 @@ final class HostingManagerService
         return "📜 <b>Error Log Terbaru</b>\n\n" . implode("\n\n", $found);
     }
 
+    public function getActivityLogs(): string
+    {
+        try {
+            $rows = $this->pdo->query(
+                'SELECT id, raw_message, detected_intent, created_at FROM activity_logs ORDER BY id DESC LIMIT 12'
+            )->fetchAll();
+        } catch (Throwable $e) {
+            return '⚠️ Gagal membaca activity_logs: ' . htmlspecialchars($e->getMessage());
+        }
+
+        if ($rows === []) {
+            return ResponseFormatter::card('📋 <b>Activity Logs</b>', 'Belum ada aktivitas tercatat.');
+        }
+
+        $lines = [];
+        foreach ($rows as $r) {
+            $msg = htmlspecialchars(mb_substr((string) $r['raw_message'], 0, 35));
+            $intent = htmlspecialchars((string) ($r['detected_intent'] ?? '-'));
+            $time = substr((string) $r['created_at'], 11, 5);
+            $lines[] = "• <code>{$time}</code> <b>{$intent}</b> — <i>{$msg}</i>";
+        }
+
+        return ResponseFormatter::card('📋 <b>12 Aktivitas Terakhir</b>', implode("\n", $lines));
+    }
+
     public function cleanupDatabase(): string
     {
         $now = (new DateTimeImmutable('now', $this->timezone))->format('Y-m-d H:i:s');

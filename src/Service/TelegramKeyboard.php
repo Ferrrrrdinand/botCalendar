@@ -107,6 +107,7 @@ final class TelegramKeyboard
                 ],
                 [
                     ['text' => '🔄 Update Bot (Git Pull)', 'callback_data' => '/server_pull'],
+                    ['text' => '📋 Activity Log', 'callback_data' => '/server_activity'],
                     ['text' => '📜 Error Log', 'callback_data' => '/server_logs'],
                 ],
                 [
