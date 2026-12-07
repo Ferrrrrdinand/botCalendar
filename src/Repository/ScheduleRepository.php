@@ -83,16 +83,16 @@ final class ScheduleRepository
         if ($groupChatId !== null && $groupChatId < 0) {
             $stmt = $this->pdo->prepare(
                 "SELECT * FROM schedules
-                 WHERE (group_chat_id = :gid OR user_id = :user_id) AND event_date = :event_date AND status = 'active'
+                 WHERE group_chat_id = :gid AND event_date = :event_date AND status = 'active'
                  ORDER BY start_time ASC"
             );
-            $stmt->execute(['gid' => $groupChatId, 'user_id' => $userId, 'event_date' => $date]);
+            $stmt->execute(['gid' => $groupChatId, 'event_date' => $date]);
             return $stmt->fetchAll();
         }
 
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
-             WHERE user_id = :user_id AND event_date = :event_date AND status = 'active'
+             WHERE user_id = :user_id AND group_chat_id IS NULL AND event_date = :event_date AND status = 'active'
              ORDER BY start_time ASC"
         );
         $stmt->execute(['user_id' => $userId, 'event_date' => $date]);
@@ -107,14 +107,13 @@ final class ScheduleRepository
         if ($groupChatId !== null && $groupChatId < 0) {
             $stmt = $this->pdo->prepare(
                 "SELECT * FROM schedules
-                 WHERE (group_chat_id = :gid OR user_id = :user_id)
+                 WHERE group_chat_id = :gid
                    AND event_date BETWEEN :start_date AND :end_date
                    AND status = 'active'
                  ORDER BY event_date ASC, start_time ASC"
             );
             $stmt->execute([
                 'gid' => $groupChatId,
-                'user_id' => $userId,
                 'start_date' => $startDate,
                 'end_date' => $endDate,
             ]);
@@ -124,6 +123,7 @@ final class ScheduleRepository
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id
+               AND group_chat_id IS NULL
                AND event_date BETWEEN :start_date AND :end_date
                AND status = 'active'
              ORDER BY event_date ASC, start_time ASC"
@@ -139,11 +139,25 @@ final class ScheduleRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function findUpcoming(int $userId, string $fromDate, int $limit = 15): array
+    public function findUpcoming(int $userId, string $fromDate, int $limit = 15, ?int $groupChatId = null): array
     {
+        if ($groupChatId !== null && $groupChatId < 0) {
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM schedules
+                 WHERE group_chat_id = :gid AND event_date >= :from_date AND status = 'active'
+                 ORDER BY event_date ASC, start_time ASC
+                 LIMIT :lim"
+            );
+            $stmt->bindValue(':gid', $groupChatId, PDO::PARAM_INT);
+            $stmt->bindValue(':from_date', $fromDate);
+            $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+            $stmt->execute();
+            return $stmt->fetchAll();
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
-             WHERE user_id = :user_id AND event_date >= :from_date AND status = 'active'
+             WHERE user_id = :user_id AND group_chat_id IS NULL AND event_date >= :from_date AND status = 'active'
              ORDER BY event_date ASC, start_time ASC
              LIMIT :lim"
         );
@@ -157,12 +171,26 @@ final class ScheduleRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function search(int $userId, string $keyword): array
+    public function search(int $userId, string $keyword, ?int $groupChatId = null): array
     {
         $like = '%' . $keyword . '%';
+        if ($groupChatId !== null && $groupChatId < 0) {
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM schedules
+                 WHERE group_chat_id = :gid
+                   AND status = 'active'
+                   AND (title LIKE :k1 OR description LIKE :k2 OR location LIKE :k3)
+                 ORDER BY event_date ASC, start_time ASC
+                 LIMIT 20"
+            );
+            $stmt->execute(['gid' => $groupChatId, 'k1' => $like, 'k2' => $like, 'k3' => $like]);
+            return $stmt->fetchAll();
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id
+               AND group_chat_id IS NULL
                AND status = 'active'
                AND (title LIKE :k1 OR description LIKE :k2 OR location LIKE :k3)
              ORDER BY event_date ASC, start_time ASC
@@ -278,6 +306,7 @@ final class ScheduleRepository
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id
+               AND group_chat_id IS NULL
                AND category = :category
                AND event_date >= :from_date
                AND status = 'active'

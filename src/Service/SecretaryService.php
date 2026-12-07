@@ -289,11 +289,11 @@ final class SecretaryService
         return match ($intent) {
             IntentDetector::CREATE_SCHEDULE,
             IntentDetector::SET_REMINDER => $this->handleCreateSchedule($user, $entities, $intent === IntentDetector::SET_REMINDER),
-            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini', $googleConnected, $now, $groupChatId),
-            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok', $googleConnected, $now, $groupChatId),
-            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now, $googleConnected, $groupChatId),
-            IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now, $googleConnected),
-            IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities, $now, $googleConnected),
+            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini', $googleConnected && $groupChatId === null, $now, $groupChatId),
+            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok', $googleConnected && $groupChatId === null, $now, $groupChatId),
+            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now, $googleConnected && $groupChatId === null, $groupChatId),
+            IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now, $googleConnected && $groupChatId === null, $groupChatId),
+            IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities, $now, $googleConnected && $groupChatId === null, $groupChatId),
             IntentDetector::UPDATE_SCHEDULE => $this->handleUpdateSchedule($user, $entities),
             IntentDetector::DELETE_SCHEDULE => $this->handleDeleteSchedule($user, $entities),
             IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now, $googleConnected),
@@ -378,10 +378,11 @@ final class SecretaryService
             'status' => 'active',
         ];
 
-        // Sync to Google Calendar once (with RRULE if recurring)
+        // Sync to Google Calendar once (only for personal schedules, never leak group schedules to personal GCal)
         $googleEventId = null;
         $syncNote = '';
-        if (!empty($user['google_connected'])) {
+        $isGroupSchedule = !empty($user['active_group_chat_id']);
+        if (!empty($user['google_connected']) && !$isGroupSchedule) {
             try {
                 $googleEventId = $this->googleCalendar->upsertEvent($userId, $baseSchedule);
                 if ($googleEventId !== null) {
@@ -520,26 +521,26 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleReadSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
+    private function handleReadSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false, ?int $groupChatId = null): string
     {
         if (!empty($entities['event_date']) && !empty($entities['end_date'])) {
             if ($googleConnected) {
                 $this->pullFromGoogle($userId, $entities['event_date'], $entities['end_date'], $now);
             }
-            $items = $this->scheduleRepo->findByDateRange($userId, $entities['event_date'], $entities['end_date']);
+            $items = $this->scheduleRepo->findByDateRange($userId, $entities['event_date'], $entities['end_date'], $groupChatId);
             $title = '📅 <b>Jadwal ' . $this->formatDateIndonesian($entities['event_date']) . ' – ' . $this->formatDateIndonesian($entities['end_date']) . '</b>';
             return $items === [] ? "{$title}\n\nTidak ada jadwal." : $this->formatScheduleList($title, $items, true);
         }
 
         if (!empty($entities['event_date'])) {
-            return $this->handleListByDate($userId, $entities['event_date'], 'Tanggal', $googleConnected, $now);
+            return $this->handleListByDate($userId, $entities['event_date'], 'Tanggal', $googleConnected, $now, $groupChatId);
         }
 
         if ($googleConnected) {
             $this->pullFromGoogle($userId, $now->format('Y-m-d'), $now->modify('+30 days')->format('Y-m-d'), $now);
         }
 
-        $items = $this->scheduleRepo->findUpcoming($userId, $now->format('Y-m-d'), 15);
+        $items = $this->scheduleRepo->findUpcoming($userId, $now->format('Y-m-d'), 15, $groupChatId);
         if ($items === []) {
             $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return "📋 <b>Jadwal Mendatang</b>\n\nBelum ada jadwal aktif. Ketik misalnya: <i>\"Besok jam 10 ada rapat proyek\"</i>";
@@ -552,7 +553,7 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleSearchSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
+    private function handleSearchSchedule(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false, ?int $groupChatId = null): string
     {
         $keyword = trim((string) ($entities['title'] ?? ''));
         if ($keyword === '') {
@@ -564,7 +565,7 @@ final class SecretaryService
             $this->pullFromGoogle($userId, $now->format('Y-m-d'), $now->modify('+30 days')->format('Y-m-d'), $now);
         }
 
-        $items = $this->scheduleRepo->search($userId, $keyword);
+        $items = $this->scheduleRepo->search($userId, $keyword, $groupChatId);
         if ($items === []) {
             $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return '🔍 Tidak ditemukan jadwal dengan kata kunci <b>' . htmlspecialchars($keyword) . '</b>.';
