@@ -36,6 +36,7 @@ final class TelegramKeyboard
                 [
                     ['text' => '🔍 Cari'],
                     ['text' => '☁️ Sync Google'],
+                    ['text' => '🖥️ Server'],
                     ['text' => '❓ Menu'],
                 ],
             ],
@@ -71,6 +72,35 @@ final class TelegramKeyboard
                 [
                     ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
                     ['text' => '☁️ Sync Kalender', 'callback_data' => '/sync'],
+                    ['text' => '🖥️ Panel Server', 'callback_data' => '/server'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Admin-only Hosting & Server Management inline buttons.
+     *
+     * @return array<string, mixed>
+     */
+    public static function serverPanelInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '📊 Status Server', 'callback_data' => '/server_status'],
+                    ['text' => '🗄️ Cek Database', 'callback_data' => '/server_db'],
+                ],
+                [
+                    ['text' => '🔄 Update Bot (Git Pull)', 'callback_data' => '/server_pull'],
+                    ['text' => '📜 Error Log', 'callback_data' => '/server_logs'],
+                ],
+                [
+                    ['text' => '⚡ Jalankan Cron', 'callback_data' => '/server_cron'],
+                    ['text' => '🧹 Bersihkan DB', 'callback_data' => '/server_clean'],
+                ],
+                [
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
         ];

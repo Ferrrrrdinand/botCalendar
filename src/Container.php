@@ -15,6 +15,7 @@ use App\Repository\ScheduleRepository;
 use App\Repository\UserRepository;
 use App\Service\ContextManager;
 use App\Service\GoogleCalendarService;
+use App\Service\HostingManagerService;
 use App\Service\OcrService;
 use App\Service\SecretaryService;
 use App\Service\TelegramClient;
@@ -84,6 +85,15 @@ final class Container
             $tz
         );
 
+        $googleCalendar = $this->googleCalendar();
+        $hostingManager = new HostingManagerService(
+            $pdo,
+            $this->telegram(),
+            $googleCalendar,
+            (int) ($this->config['telegram']['admin_telegram_id'] ?? 0),
+            $tz
+        );
+
         return new SecretaryService(
             $pdo,
             $nlp,
@@ -91,12 +101,13 @@ final class Container
             new UserRepository($pdo),
             new ScheduleRepository($pdo),
             new ReminderRepository($pdo),
-            $this->googleCalendar(),
+            $googleCalendar,
             $this->config['schedule']['default_duration_minutes'],
             $this->config['schedule']['default_reminder_minutes'],
             $tz,
             new OcrService((string) ($this->config['ocr']['ocr_space_api_key'] ?? 'helloworld')),
-            new ClassScheduleImageParser($tz)
+            new ClassScheduleImageParser($tz),
+            $hostingManager
         );
     }
 }

@@ -23,6 +23,7 @@ final class SecretaryService
     private DateTimeZone $timezone;
     private OcrService $ocr;
     private ClassScheduleImageParser $imageParser;
+    private ?HostingManagerService $hostingManager;
     /** @var array<string, mixed>|null */
     private ?array $lastReplyMarkup = null;
 
@@ -38,11 +39,13 @@ final class SecretaryService
         private int $defaultReminderMinutes = 15,
         string $timezone = 'Asia/Jakarta',
         ?OcrService $ocr = null,
-        ?ClassScheduleImageParser $imageParser = null
+        ?ClassScheduleImageParser $imageParser = null,
+        ?HostingManagerService $hostingManager = null
     ) {
         $this->timezone = new DateTimeZone($timezone);
         $this->ocr = $ocr ?? new OcrService();
         $this->imageParser = $imageParser ?? new ClassScheduleImageParser($timezone);
+        $this->hostingManager = $hostingManager;
     }
 
     /**
@@ -177,7 +180,7 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️]/u', trim($text)) === 1;
 
         if (str_contains(mb_strtolower($text), 'scan kuliah')) {
             $this->contextManager->clear($userId, $chatId);
@@ -264,6 +267,7 @@ final class SecretaryService
             IntentDetector::CHECK_TASKS => $this->handleCheckTasks($userId, $now),
             IntentDetector::COMPLETE_TASK => $this->handleCompleteTask($user, $entities),
             IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now),
+            IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText),
@@ -713,6 +717,34 @@ final class SecretaryService
 
         $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList('🎓 <b>Jadwal Kuliah Mendatang</b>', $items, true);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function handleManageServer(array $user, string $rawText): string
+    {
+        if ($this->hostingManager === null) {
+            return '⚠️ Layanan manajemen server belum diaktifkan.';
+        }
+
+        $tgId = (int) ($user['telegram_user_id'] ?? 0);
+        if (!$this->hostingManager->isAuthorized($tgId)) {
+            return $this->hostingManager->getUnauthorizedMessage($tgId);
+        }
+
+        $this->lastReplyMarkup = TelegramKeyboard::serverPanelInlineKeyboard();
+        $cmd = mb_strtolower(trim($rawText));
+
+        return match ($cmd) {
+            '/server_status' => $this->hostingManager->getServerStatus(),
+            '/server_db' => $this->hostingManager->getDatabaseStats(),
+            '/server_pull' => $this->hostingManager->pullUpdates(),
+            '/server_logs' => $this->hostingManager->getErrorLogs(),
+            '/server_cron' => $this->hostingManager->runCronNow(),
+            '/server_clean' => $this->hostingManager->cleanupDatabase(),
+            default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server pada tombol di bawah ini:</i>",
+        };
     }
 
     private function handleConnectGoogle(int $userId): string

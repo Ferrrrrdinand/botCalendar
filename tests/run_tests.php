@@ -188,5 +188,10 @@ assertSameValue('Twin Tower B, Lantai 7, RUANG KELAS 705', $krsParsed[0]['locati
 assertSameValue('STRUKTUR DATA', $krsParsed[7]['title'], 'KRS row 8 title');
 assertSameValue('08:30:00', $krsParsed[7]['start_time'], 'KRS row 8 start_time');
 
+// 11. Server & Hosting Management intents
+assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('🖥️ Server', $ref)['intent'], 'Button: Server');
+assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server', $ref)['intent'], 'Command: /server');
+assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server_pull', $ref)['intent'], 'Callback: /server_pull');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

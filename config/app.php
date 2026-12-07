@@ -21,6 +21,7 @@ return [
     'telegram' => [
         'bot_token' => getenv('TELEGRAM_BOT_TOKEN') ?: '',
         'webhook_secret' => getenv('TELEGRAM_WEBHOOK_SECRET') ?: '',
+        'admin_telegram_id' => (int) (getenv('TELEGRAM_ADMIN_ID') ?: 0),
     ],
     'whatsapp' => [
         'access_token' => getenv('WHATSAPP_ACCESS_TOKEN') ?: '',
