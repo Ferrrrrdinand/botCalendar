@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Service;
 
 /**
- * Builds Telegram Reply Keyboards (persistent bottom menu) and Inline Keyboards (clickable buttons).
+ * Builds Telegram Reply Keyboards (persistent bottom menu) and Inline Keyboards (full clickable buttons).
  */
 final class TelegramKeyboard
 {
@@ -30,8 +30,13 @@ final class TelegramKeyboard
                 ],
                 [
                     ['text' => '➕ Tambah Jadwal'],
+                    ['text' => '➕ Tambah Tugas'],
+                    ['text' => '📷 Scan Kuliah'],
+                ],
+                [
+                    ['text' => '🔍 Cari'],
                     ['text' => '☁️ Sync Google'],
-                    ['text' => '❓ Bantuan'],
+                    ['text' => '❓ Menu'],
                 ],
             ],
             'resize_keyboard' => true,
@@ -40,7 +45,7 @@ final class TelegramKeyboard
     }
 
     /**
-     * Inline quick-action buttons shown on /start and Help messages.
+     * Full inline quick-action buttons shown on /start and Menu/Bantuan messages.
      *
      * @return array<string, mixed>
      */
@@ -56,10 +61,138 @@ final class TelegramKeyboard
                 [
                     ['text' => '📝 Daftar Tugas', 'callback_data' => '/tasks'],
                     ['text' => '🎓 Jadwal Kuliah', 'callback_data' => '/kuliah'],
+                    ['text' => '⚠️ Cek Bentrok', 'callback_data' => '/conflict'],
+                ],
+                [
+                    ['text' => '➕ Tambah Jadwal', 'callback_data' => '/add'],
+                    ['text' => '➕ Tambah Tugas', 'callback_data' => '➕ Tambah Tugas'],
+                    ['text' => '📷 Scan Kuliah', 'callback_data' => '📷 Scan Kuliah'],
                 ],
                 [
                     ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
                     ['text' => '☁️ Sync Kalender', 'callback_data' => '/sync'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Inline navigation + quick-delete buttons for schedule lists.
+     *
+     * @param list<array<string, mixed>> $items
+     * @return array<string, mixed>
+     */
+    public static function scheduleListInlineKeyboard(array $items = []): array
+    {
+        $rows = [];
+        foreach (array_slice($items, 0, 4) as $item) {
+            $title = (string) ($item['title'] ?? '');
+            if ($title === '') {
+                continue;
+            }
+            $cb = self::fitCallback('/delete ', $title);
+            $rows[] = [
+                ['text' => '🗑️ Hapus: ' . mb_substr($title, 0, 26), 'callback_data' => $cb],
+            ];
+        }
+
+        $rows[] = [
+            ['text' => '📅 Hari Ini', 'callback_data' => '/today'],
+            ['text' => '📆 Besok', 'callback_data' => '/tomorrow'],
+            ['text' => '🗓️ Minggu Ini', 'callback_data' => '/week'],
+        ];
+        $rows[] = [
+            ['text' => '➕ Tambah Jadwal', 'callback_data' => '/add'],
+            ['text' => '☁️ Sync Google', 'callback_data' => '/sync'],
+            ['text' => '❓ Menu', 'callback_data' => '/help'],
+        ];
+
+        return ['inline_keyboard' => $rows];
+    }
+
+    /**
+     * Inline buttons after a schedule/task/class is created.
+     *
+     * @return array<string, mixed>
+     */
+    public static function afterCreateInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '📅 Hari Ini', 'callback_data' => '/today'],
+                    ['text' => '📆 Besok', 'callback_data' => '/tomorrow'],
+                    ['text' => '⚠️ Cek Bentrok', 'callback_data' => '/conflict'],
+                ],
+                [
+                    ['text' => '➕ Tambah Lagi', 'callback_data' => '/add'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Inline date picker buttons for multi-turn ContextManager.
+     *
+     * @return array<string, mixed>
+     */
+    public static function quickDateInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '📅 Hari Ini', 'callback_data' => 'hari ini'],
+                    ['text' => '📆 Besok', 'callback_data' => 'besok'],
+                    ['text' => '🗓️ Lusa', 'callback_data' => 'lusa'],
+                ],
+                [
+                    ['text' => '📅 Senin Depan', 'callback_data' => 'senin depan'],
+                    ['text' => '📅 Akhir Pekan', 'callback_data' => 'akhir pekan'],
+                    ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Inline time picker buttons for multi-turn ContextManager.
+     *
+     * @return array<string, mixed>
+     */
+    public static function quickTimeInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🕗 08:00', 'callback_data' => 'jam 08:00'],
+                    ['text' => '🕙 10:00', 'callback_data' => 'jam 10:00'],
+                    ['text' => '🕐 13:00', 'callback_data' => 'jam 13:00'],
+                ],
+                [
+                    ['text' => '🕒 15:00', 'callback_data' => 'jam 15:00'],
+                    ['text' => '🕖 19:00', 'callback_data' => 'jam 19:00'],
+                    ['text' => '🌅 Seharian', 'callback_data' => 'satu hari penuh'],
+                ],
+                [
+                    ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Inline cancel button when waiting for title or search keyword.
+     *
+     * @return array<string, mixed>
+     */
+    public static function cancelInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '❌ Batal', 'callback_data' => 'batal'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
         ];
@@ -77,6 +210,7 @@ final class TelegramKeyboard
                 ],
                 [
                     ['text' => '☁️ Sync Setelah Login', 'callback_data' => '/sync'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
         ];
@@ -94,21 +228,28 @@ final class TelegramKeyboard
             if ($title === '') {
                 continue;
             }
-            // Telegram callback_data limit is 64 bytes
-            $cmd = '/done ' . mb_substr($title, 0, 45);
-            while (strlen($cmd) > 64) {
-                $title = mb_substr($title, 0, -1);
-                $cmd = '/done ' . $title;
-            }
+            $cb = self::fitCallback('/done ', $title);
             $rows[] = [
-                ['text' => '✅ Selesai: ' . mb_substr((string) $task['title'], 0, 28), 'callback_data' => $cmd],
+                ['text' => '✅ Selesai: ' . mb_substr($title, 0, 28), 'callback_data' => $cb],
             ];
         }
 
-        if ($rows === []) {
-            return self::mainMenuReplyKeyboard();
-        }
+        $rows[] = [
+            ['text' => '➕ Tambah Tugas', 'callback_data' => '➕ Tambah Tugas'],
+            ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+        ];
 
         return ['inline_keyboard' => $rows];
+    }
+
+    private static function fitCallback(string $prefix, string $title): string
+    {
+        $t = mb_substr($title, 0, 45);
+        $cb = $prefix . $t;
+        while (strlen($cb) > 64 && mb_strlen($t) > 1) {
+            $t = mb_substr($t, 0, -1);
+            $cb = $prefix . $t;
+        }
+        return $cb;
     }
 }

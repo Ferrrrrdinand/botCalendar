@@ -159,7 +159,7 @@ final class EntityExtractor
 
         // Strip leading slash commands & menu button icons
         $text = (string) preg_replace('/^\/\w+\s*/u', '', $text);
-        $text = (string) preg_replace('/^[➕📅📆🗓️📝🎓⚠️☁️❓]\s*/u', '', trim($text));
+        $text = (string) preg_replace('/^[➕📅📆🗓️📝🎓⚠️☁️❓🔍📷]\s*/u', '', trim($text));
 
         // Strip location & description fragments first
         if ($description !== null) {
@@ -205,7 +205,7 @@ final class EntityExtractor
             IntentDetector::UPDATE_SCHEDULE => '/^(?:tolong\s+)?(?:ubahkan|ubah|edit|gantikan|ganti|revisi|perbarui|update|geser|pindah|reschedule)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
             IntentDetector::SEARCH_SCHEDULE => '/^(?:tolong\s+)?(?:carikan|cari|search|temukan|find|kapan)(?:\s+(?:jadwal|agenda|acara|kegiatan|ada))?\s*/iu',
             IntentDetector::COMPLETE_TASK => '/^(?:tolong\s+)?(?:tandai|selesaikan)?\s*(?:tugas|deadline|pr|laporan)?\s*(?:sudah\s+selesai|selesai|beres|kelar)?\s*/iu',
-            default => '/^(?:tolong\s+)?(?:saya\s+)?(?:ingin|mau|hendak)?\s*(?:untuk\s+)?(?:buatkan|buat|tambahkan|tambah|catatkan|catat|jadwalkan|bikinkan|bikin|simpan|atur)?(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*(?:saya\s+)?(?:ada|punya|mau)?\s*(?:jadwal|agenda|acara|kegiatan)?\s*/iu',
+            default => '/^(?:tolong\s+)?(?:saya\s+)?(?:ingin|mau|hendak)?\s*(?:untuk\s+)?(?:buatkan|buat|tambahkan|tambah|catatkan|catat|jadwalkan|bikinkan|bikin|simpan|atur)?(?:\s+(?:jadwal|agenda|acara|kegiatan|tugas|deadline))?\s*(?:saya\s+)?(?:ada|punya|mau)?\s*(?:jadwal|agenda|acara|kegiatan)?\s*/iu',
         };
         $text = (string) preg_replace($leadingBoilerplate, '', trim($text));
         if ($intent === IntentDetector::COMPLETE_TASK) {

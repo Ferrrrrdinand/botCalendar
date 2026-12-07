@@ -177,14 +177,25 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷]/u', trim($text)) === 1;
+
+        if (str_contains(mb_strtolower($text), 'scan kuliah')) {
+            $this->contextManager->clear($userId, $chatId);
+            $this->lastReplyMarkup = TelegramKeyboard::cancelInlineKeyboard();
+            return "📷 <b>Scan Foto Jadwal Kuliah</b>\n\nSilakan langsung kirim/upload <b>foto tabel jadwal kuliah (KRS)</b> Anda di chat ini.\nSaya akan membaca Hari, Jam, Mata Kuliah, dan Ruangannya secara otomatis!";
+        }
 
         // 1. Check if this message is a follow-up to an active conversation context
         // Unless user explicitly sends a slash command or taps a menu button
         if (!$isMenuAction) {
             $followUp = $this->contextManager->handleFollowUp($userId, $chatId, $text, $now);
             if ($followUp !== null) {
-                if ($followUp['status'] === 'cancelled' || $followUp['status'] === 'needs_more') {
+                if ($followUp['status'] === 'cancelled') {
+                    $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
+                    return (string) $followUp['prompt'];
+                }
+                if ($followUp['status'] === 'needs_more') {
+                    $this->lastReplyMarkup = $this->keyboardForMissingField($followUp['awaiting_field'] ?? null);
                     return (string) $followUp['prompt'];
                 }
                 // Completed! Execute the intent with merged entities
@@ -199,17 +210,35 @@ final class SecretaryService
         $intent = $analysis['intent'];
         $entities = $analysis['entities'];
 
+        if (str_contains(mb_strtolower($text), 'tambah tugas')) {
+            $entities['category'] = 'task';
+            $entities['title'] = null;
+        }
+
         $this->logActivity($userId, $text, $intent, $entities);
 
         // 3. If CREATE_SCHEDULE or SET_REMINDER is missing date/time/title, start multi-turn context
         if (in_array($intent, [IntentDetector::CREATE_SCHEDULE, IntentDetector::SET_REMINDER], true)) {
-            $question = $this->contextManager->startContext($userId, $chatId, $intent, $entities, $now);
-            if ($question !== null) {
-                return $question;
+            $ctx = $this->contextManager->startContextWithField($userId, $chatId, $intent, $entities, $now);
+            if ($ctx !== null) {
+                $this->lastReplyMarkup = $this->keyboardForMissingField($ctx['awaiting_field']);
+                return $ctx['prompt'];
             }
         }
 
         return $this->executeIntent($user, $intent, $entities, $now, $text);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function keyboardForMissingField(?string $field): array
+    {
+        return match ($field) {
+            'event_date' => TelegramKeyboard::quickDateInlineKeyboard(),
+            'start_time' => TelegramKeyboard::quickTimeInlineKeyboard(),
+            default => TelegramKeyboard::cancelInlineKeyboard(),
+        };
     }
 
     /**
@@ -244,7 +273,7 @@ final class SecretaryService
     private function buildHelpWithKeyboard(?string $firstName, string $rawText): string
     {
         $trimmed = mb_strtolower(trim($rawText));
-        if ($trimmed === '/help' || str_contains($trimmed, 'bantuan')) {
+        if ($trimmed === '/help' || str_contains($trimmed, 'bantuan') || str_contains($trimmed, 'menu')) {
             $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
         }
         return $this->buildHelpMessage($firstName);
@@ -363,6 +392,8 @@ final class SecretaryService
             default => '✅ <b>Jadwal Berhasil Disimpan!</b>',
         };
 
+        $this->lastReplyMarkup = TelegramKeyboard::afterCreateInlineKeyboard();
+
         return "{$header}\n\n"
             . '📌 <b>' . htmlspecialchars($title) . "</b>\n"
             . "📅 {$dateLabel}\n"
@@ -390,9 +421,11 @@ final class SecretaryService
         $dateFormatted = $this->formatDateIndonesian($date);
 
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return "📅 <b>Jadwal {$label} ({$dateFormatted})</b>\n\nTidak ada jadwal tercatat. Hari Anda kosong! 🎉";
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList("📅 <b>Jadwal {$label} ({$dateFormatted})</b>", $items, false);
     }
 
@@ -412,9 +445,11 @@ final class SecretaryService
         $rangeLabel = $this->formatDateIndonesian($start) . ' – ' . $this->formatDateIndonesian($end);
 
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return "📆 <b>Jadwal Mingguan</b>\n<i>{$rangeLabel}</i>\n\nBelum ada jadwal pada rentang minggu tersebut.";
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList("📆 <b>Jadwal Mingguan</b>\n<i>{$rangeLabel}</i>", $items, true);
     }
 
@@ -442,9 +477,11 @@ final class SecretaryService
 
         $items = $this->scheduleRepo->findUpcoming($userId, $now->format('Y-m-d'), 15);
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return "📋 <b>Jadwal Mendatang</b>\n\nBelum ada jadwal aktif. Ketik misalnya: <i>\"Besok jam 10 ada rapat proyek\"</i>";
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList('📋 <b>Jadwal Mendatang</b>', $items, true);
     }
 
@@ -455,6 +492,7 @@ final class SecretaryService
     {
         $keyword = trim((string) ($entities['title'] ?? ''));
         if ($keyword === '') {
+            $this->lastReplyMarkup = TelegramKeyboard::cancelInlineKeyboard();
             return '🔍 Ketik kata kunci jadwal yang ingin dicari, misalnya: <i>"Cari jadwal rapat"</i>';
         }
 
@@ -464,9 +502,11 @@ final class SecretaryService
 
         $items = $this->scheduleRepo->search($userId, $keyword);
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return '🔍 Tidak ditemukan jadwal dengan kata kunci <b>' . htmlspecialchars($keyword) . '</b>.';
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList('🔍 <b>Hasil Pencarian: ' . htmlspecialchars($keyword) . '</b>', $items, true);
     }
 
@@ -630,6 +670,7 @@ final class SecretaryService
     {
         $items = $this->scheduleRepo->findByCategory($userId, 'task', $now->modify('-7 days')->format('Y-m-d'), 25);
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::tasksInlineKeyboard([]);
             return "📝 <b>Daftar Deadline Tugas</b>\n\nTidak ada tugas aktif! 🎉\n<i>Contoh tambah tugas: \"Deadline tugas Statkom besok jam 23:59\"</i>";
         }
 
@@ -666,9 +707,11 @@ final class SecretaryService
     {
         $items = $this->scheduleRepo->findByCategory($userId, 'class', $now->format('Y-m-d'), 20);
         if ($items === []) {
+            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
             return "🎓 <b>Jadwal Kuliah Mendatang</b>\n\nBelum ada jadwal kuliah tercatat.\n<i>Contoh: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
         return $this->formatScheduleList('🎓 <b>Jadwal Kuliah Mendatang</b>', $items, true);
     }
 

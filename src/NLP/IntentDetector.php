@@ -39,7 +39,7 @@ final class IntentDetector
         $raw = mb_strtolower(trim($originalText));
 
         // 1. Explicit slash commands & Telegram Reply Keyboard button labels
-        if (preg_match('/^(?:\/(start|help)\b|bantuan$)/u', $text) || str_contains($raw, '❓ bantuan')) {
+        if (preg_match('/^(?:\/(start|help)\b|bantuan$|menu$)/u', $text) || str_contains($raw, '❓ bantuan') || str_contains($raw, '❓ menu')) {
             return self::HELP;
         }
         if (preg_match('/^\/connect\b/u', $raw)) {
@@ -60,7 +60,7 @@ final class IntentDetector
         if (preg_match('/^\/(list|jadwal)\b/u', $raw)) {
             return self::READ_SCHEDULE;
         }
-        if (preg_match('/^\/(add|buat)\b/u', $raw) || str_contains($raw, '➕ tambah jadwal')) {
+        if (preg_match('/^\/(add|buat)\b/u', $raw) || str_contains($raw, '➕ tambah jadwal') || str_contains($raw, '➕ tambah tugas')) {
             return self::CREATE_SCHEDULE;
         }
         if (preg_match('/^\/(edit|ubah)\b/u', $raw)) {
@@ -69,7 +69,7 @@ final class IntentDetector
         if (preg_match('/^\/(delete|hapus)\b/u', $raw)) {
             return self::DELETE_SCHEDULE;
         }
-        if (preg_match('/^\/(search|cari)\b/u', $raw)) {
+        if (preg_match('/^\/(search|cari)\b/u', $raw) || str_contains($raw, '🔍 cari')) {
             return self::SEARCH_SCHEDULE;
         }
         if (preg_match('/^\/remind(er)?\b/u', $raw)) {

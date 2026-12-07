@@ -89,6 +89,7 @@ final class ContextManager
                 'status' => 'needs_more',
                 'intent' => $context['intent'],
                 'entities' => $pending,
+                'awaiting_field' => $missing,
                 'prompt' => $this->buildQuestion($missing, $pending),
             ];
         }
@@ -98,6 +99,7 @@ final class ContextManager
             'status' => 'completed',
             'intent' => $context['intent'],
             'entities' => $pending,
+            'awaiting_field' => null,
             'prompt' => null,
         ];
     }
@@ -106,14 +108,15 @@ final class ContextManager
      * Save a new context when a message is missing required entities.
      *
      * @param array<string, mixed> $entities
+     * @return ?array{awaiting_field: string, prompt: string}
      */
-    public function startContext(
+    public function startContextWithField(
         int $userId,
         int $chatId,
         string $intent,
         array $entities,
         ?DateTimeImmutable $reference = null
-    ): ?string {
+    ): ?array {
         $missing = $this->findMissingField($intent, $entities);
         if ($missing === null) {
             return null;
@@ -123,7 +126,24 @@ final class ContextManager
         $expiresAt = $now->modify("+{$this->ttlMinutes} minutes")->format('Y-m-d H:i:s');
         $this->contextRepo->upsert($userId, $chatId, $intent, $entities, $missing, $expiresAt);
 
-        return $this->buildQuestion($missing, $entities);
+        return [
+            'awaiting_field' => $missing,
+            'prompt' => $this->buildQuestion($missing, $entities),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $entities
+     */
+    public function startContext(
+        int $userId,
+        int $chatId,
+        string $intent,
+        array $entities,
+        ?DateTimeImmutable $reference = null
+    ): ?string {
+        $res = $this->startContextWithField($userId, $chatId, $intent, $entities, $reference);
+        return $res['prompt'] ?? null;
     }
 
     public function clear(int $userId, int $chatId): void
