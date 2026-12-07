@@ -1167,9 +1167,10 @@ final class SecretaryService
 
         $imported = 0;
         foreach ($events as $ev) {
-            $existing = $this->scheduleRepo->findByGoogleEventId($userId, $ev['google_event_id']);
+            $existing = $this->scheduleRepo->findByGoogleEventId($userId, $ev['google_event_id'])
+                ?? $this->scheduleRepo->findDuplicate($userId, $ev['title'], $ev['event_date'], $ev['start_time']);
             if ($existing !== null) {
-                $this->scheduleRepo->update((int) $existing['id'], $userId, [
+                $upd = [
                     'title' => $ev['title'],
                     'description' => $ev['description'],
                     'location' => $ev['location'],
@@ -1178,7 +1179,11 @@ final class SecretaryService
                     'end_time' => $ev['end_time'],
                     'duration_minutes' => $ev['duration_minutes'],
                     'sync_status' => 'synced',
-                ]);
+                ];
+                if (empty($existing['google_event_id'])) {
+                    $upd['google_event_id'] = $ev['google_event_id'];
+                }
+                $this->scheduleRepo->update((int) $existing['id'], $userId, $upd);
                 continue;
             }
 

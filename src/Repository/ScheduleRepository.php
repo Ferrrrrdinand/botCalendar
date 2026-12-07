@@ -76,6 +76,31 @@ final class ScheduleRepository
     }
 
     /**
+     * @return ?array<string, mixed>
+     */
+    public function findDuplicate(int $userId, string $title, string $eventDate, string $startTime): ?array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM schedules
+             WHERE user_id = :user_id
+               AND group_chat_id IS NULL
+               AND title = :title
+               AND event_date = :edate
+               AND start_time = :stime
+               AND status = 'active'
+             LIMIT 1"
+        );
+        $stmt->execute([
+            'user_id' => $userId,
+            'title' => $title,
+            'edate' => $eventDate,
+            'stime' => $startTime,
+        ]);
+        $row = $stmt->fetch();
+        return $row !== false ? $row : null;
+    }
+
+    /**
      * @return list<array<string, mixed>>
      */
     public function findByDate(int $userId, string $date, ?int $groupChatId = null): array
