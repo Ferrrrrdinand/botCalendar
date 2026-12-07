@@ -122,6 +122,9 @@ final class SecretaryService
             IntentDetector::UPDATE_SCHEDULE => $this->handleUpdateSchedule($user, $entities),
             IntentDetector::DELETE_SCHEDULE => $this->handleDeleteSchedule($user, $entities),
             IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now, $googleConnected),
+            IntentDetector::CHECK_TASKS => $this->handleCheckTasks($userId, $now),
+            IntentDetector::COMPLETE_TASK => $this->handleCompleteTask($user, $entities),
+            IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpMessage($user['first_name'] ?? null),
@@ -136,24 +139,35 @@ final class SecretaryService
     {
         $userId = (int) $user['id'];
         $title = (string) $entities['title'];
+        $category = (string) ($entities['category'] ?? 'schedule');
+        $isRecurring = !empty($entities['is_recurring']);
+        $recurrenceCount = $isRecurring ? ($category === 'class' ? 16 : 8) : 1;
+
         $date = (string) $entities['event_date'];
-        $startTime = (string) $entities['start_time'];
-        $duration = (int) ($entities['duration_minutes'] ?: ($isReminderOnly ? 15 : $this->defaultDurationMinutes));
+        $startTime = (string) ($entities['start_time'] ?: ($category === 'task' ? '23:59:00' : '09:00:00'));
+        $defaultDur = $category === 'task' ? 15 : ($isReminderOnly ? 15 : $this->defaultDurationMinutes);
+        $duration = (int) ($entities['duration_minutes'] ?: $defaultDur);
 
         $endTime = $entities['end_time'];
         if (empty($endTime)) {
-            $startDt = DateTimeImmutable::createFromFormat('H:i:s', $startTime, $this->timezone);
-            $endTime = $startDt ? $startDt->modify("+{$duration} minutes")->format('H:i:s') : $startTime;
+            if ($category === 'task' && empty($entities['start_time'])) {
+                $endTime = '23:59:00';
+            } else {
+                $startDt = DateTimeImmutable::createFromFormat('H:i:s', $startTime, $this->timezone);
+                $endTime = $startDt ? $startDt->modify("+{$duration} minutes")->format('H:i:s') : $startTime;
+            }
         }
 
-        $reminderMinutes = (int) ($entities['reminder_minutes'] ?? ($isReminderOnly ? 0 : $this->defaultReminderMinutes));
+        $defaultRem = $category === 'task' ? 60 : ($isReminderOnly ? 0 : $this->defaultReminderMinutes);
+        $reminderMinutes = (int) ($entities['reminder_minutes'] ?? $defaultRem);
 
-        // Check schedule conflicts
-        $conflicts = $this->scheduleRepo->findConflicts($userId, $date, $startTime, $endTime);
+        // Check schedule conflicts on the first date
+        $conflicts = $category === 'task' ? [] : $this->scheduleRepo->findConflicts($userId, $date, $startTime, $endTime);
 
-        $scheduleData = [
+        $baseSchedule = [
             'user_id' => $userId,
             'title' => $title,
+            'category' => $category,
             'description' => $entities['description'] ?? null,
             'location' => $entities['location'] ?? null,
             'event_date' => $date,
@@ -161,33 +175,44 @@ final class SecretaryService
             'end_time' => $endTime,
             'duration_minutes' => $duration,
             'reminder_minutes' => $reminderMinutes,
+            'is_recurring' => $isRecurring ? 1 : 0,
+            'recurrence_count' => $recurrenceCount,
             'sync_status' => !empty($user['google_connected']) ? 'pending_sync' : 'local_only',
             'status' => 'active',
         ];
 
-        $scheduleId = $this->scheduleRepo->create($scheduleData);
-
-        // Create reminder record
-        $eventStart = new DateTimeImmutable("{$date} {$startTime}", $this->timezone);
-        $remindAt = $eventStart->modify("-{$reminderMinutes} minutes")->format('Y-m-d H:i:s');
-        $this->reminderRepo->create($scheduleId, $userId, $remindAt);
-
-        // Sync to Google Calendar if connected
+        // Sync to Google Calendar once (with RRULE if recurring)
+        $googleEventId = null;
         $syncNote = '';
         if (!empty($user['google_connected'])) {
             try {
-                $googleEventId = $this->googleCalendar->upsertEvent($userId, $scheduleData);
+                $googleEventId = $this->googleCalendar->upsertEvent($userId, $baseSchedule);
                 if ($googleEventId !== null) {
-                    $this->scheduleRepo->update($scheduleId, $userId, [
-                        'google_event_id' => $googleEventId,
-                        'sync_status' => 'synced',
-                    ]);
+                    $baseSchedule['google_event_id'] = $googleEventId;
+                    $baseSchedule['sync_status'] = 'synced';
                     $syncNote = "\n☁️ Tersinkron ke Google Calendar";
                 }
-            } catch (Throwable $e) {
-                $this->scheduleRepo->update($scheduleId, $userId, ['sync_status' => 'sync_failed']);
+            } catch (Throwable) {
+                $baseSchedule['sync_status'] = 'sync_failed';
                 $syncNote = "\n⚠️ Gagal sinkron ke Google Calendar (akan dicoba ulang).";
             }
+        }
+
+        $baseDate = new DateTimeImmutable($date, $this->timezone);
+        for ($i = 0; $i < $recurrenceCount; $i++) {
+            $occDate = $baseDate->modify("+{$i} weeks")->format('Y-m-d');
+            $row = $baseSchedule;
+            $row['event_date'] = $occDate;
+            if ($i > 0) {
+                // Only first row holds google_event_id if recurring, to prevent duplicate sync edits
+                $row['google_event_id'] = null;
+                $row['sync_status'] = $googleEventId !== null ? 'synced' : $baseSchedule['sync_status'];
+            }
+            $scheduleId = $this->scheduleRepo->create($row);
+
+            $eventStart = new DateTimeImmutable("{$occDate} {$startTime}", $this->timezone);
+            $remindAt = $eventStart->modify("-{$reminderMinutes} minutes")->format('Y-m-d H:i:s');
+            $this->reminderRepo->create($scheduleId, $userId, $remindAt);
         }
 
         $dateLabel = $this->formatDateIndonesian($date);
@@ -197,6 +222,7 @@ final class SecretaryService
         $remLine = $reminderMinutes > 0
             ? "\n⏰ Pengingat: {$reminderMinutes} menit sebelumnya"
             : "\n⏰ Pengingat: tepat waktu";
+        $recLine = $isRecurring ? "\n🔁 Berulang: setiap minggu ({$recurrenceCount}x pertemuan)" : '';
 
         $conflictWarning = '';
         if ($conflicts !== []) {
@@ -211,12 +237,18 @@ final class SecretaryService
             }
         }
 
-        $header = $isReminderOnly ? '⏰ <b>Pengingat Dibuat!</b>' : '✅ <b>Jadwal Berhasil Disimpan!</b>';
+        $header = match (true) {
+            $isReminderOnly => '⏰ <b>Pengingat Dibuat!</b>',
+            $category === 'task' => '📝 <b>Deadline Tugas Dicatat!</b>',
+            $category === 'class' => '🎓 <b>Jadwal Kuliah Disimpan!</b>',
+            default => '✅ <b>Jadwal Berhasil Disimpan!</b>',
+        };
 
         return "{$header}\n\n"
             . '📌 <b>' . htmlspecialchars($title) . "</b>\n"
             . "📅 {$dateLabel}\n"
             . "🕒 {$timeRange}"
+            . $recLine
             . $locLine
             . $descLine
             . $remLine
@@ -475,6 +507,51 @@ final class SecretaryService
         return $this->formatScheduleList('⚠️ <b>Jadwal Bentrok pada ' . $this->formatDateIndonesian($date) . ':</b>', $unique, false);
     }
 
+    private function handleCheckTasks(int $userId, DateTimeImmutable $now): string
+    {
+        $items = $this->scheduleRepo->findByCategory($userId, 'task', $now->modify('-7 days')->format('Y-m-d'), 25);
+        if ($items === []) {
+            return "📝 <b>Daftar Deadline Tugas</b>\n\nTidak ada tugas aktif! 🎉\n<i>Contoh tambah tugas: \"Deadline tugas Statkom besok jam 23:59\"</i>";
+        }
+
+        return $this->formatScheduleList('📝 <b>Daftar Deadline Tugas Aktif</b>', $items, true);
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     * @param array<string, mixed> $entities
+     */
+    private function handleCompleteTask(array $user, array $entities): string
+    {
+        $userId = (int) $user['id'];
+        $keyword = trim((string) ($entities['title'] ?? ''));
+
+        if ($keyword === '') {
+            return '✅ Sebutkan nama tugas yang sudah selesai, misalnya: <i>"Tugas Statkom sudah selesai"</i> atau <i>"/done Statkom"</i>';
+        }
+
+        $matches = $this->scheduleRepo->search($userId, $keyword);
+        if ($matches === []) {
+            return '❌ Tidak ditemukan tugas/jadwal aktif yang cocok dengan <b>' . htmlspecialchars($keyword) . '</b>.';
+        }
+
+        $target = $matches[0];
+        $this->scheduleRepo->markCompleted((int) $target['id'], $userId);
+        $this->reminderRepo->deleteForSchedule((int) $target['id']);
+
+        return '🎉 Keren! Tugas <b>' . htmlspecialchars((string) $target['title']) . '</b> ditandai <b>selesai</b> dan pengingatnya dinonaktifkan.';
+    }
+
+    private function handleCheckClasses(int $userId, DateTimeImmutable $now): string
+    {
+        $items = $this->scheduleRepo->findByCategory($userId, 'class', $now->format('Y-m-d'), 20);
+        if ($items === []) {
+            return "🎓 <b>Jadwal Kuliah Mendatang</b>\n\nBelum ada jadwal kuliah tercatat.\n<i>Contoh: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
+        }
+
+        return $this->formatScheduleList('🎓 <b>Jadwal Kuliah Mendatang</b>', $items, true);
+    }
+
     private function handleConnectGoogle(int $userId): string
     {
         if (!$this->googleCalendar->isConfigured()) {
@@ -591,10 +668,15 @@ final class SecretaryService
         $lines = [$header, ''];
         foreach ($items as $idx => $item) {
             $num = $idx + 1;
+            $icon = match ($item['category'] ?? 'schedule') {
+                'task' => '📝 ',
+                'class' => '🎓 ',
+                default => '',
+            };
             $time = substr((string) $item['start_time'], 0, 5) . ' - ' . substr((string) $item['end_time'], 0, 5);
             $datePrefix = $showDate ? $this->formatDateIndonesian((string) $item['event_date']) . ' • ' : '';
             $loc = !empty($item['location']) ? ' 📍 ' . htmlspecialchars((string) $item['location']) : '';
-            $lines[] = "{$num}. <b>" . htmlspecialchars((string) $item['title']) . "</b>\n   🕒 {$datePrefix}{$time} WIB{$loc}";
+            $lines[] = "{$num}. {$icon}<b>" . htmlspecialchars((string) $item['title']) . "</b>\n   🕒 {$datePrefix}{$time} WIB{$loc}";
         }
         return implode("\n", $lines);
     }
@@ -618,19 +700,20 @@ final class SecretaryService
         $greet = $firstName ? 'Halo <b>' . htmlspecialchars($firstName) . '</b>! ' : 'Halo! ';
         return $greet . "Saya <b>Asisten Pribadi AI</b> Anda (100% lokal & cepat).\n\n"
             . "Anda bisa berbicara dengan bahasa sehari-hari, misalnya:\n"
+            . "• <i>\"Deadline tugas Statkom besok jam 23:59\"</i>\n"
+            . "• <i>\"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>\n"
+            . "• <i>\"Tugas Statkom sudah selesai\"</i>\n"
             . "• <i>\"Besok jam 10 pagi ada rapat proyek di Ruang A\"</i>\n"
-            . "• <i>\"Senin depan jam setengah 2 siang kuliah AI\"</i>\n"
             . "• <i>\"Ingatkan saya minum obat 30 menit lagi\"</i>\n"
-            . "• <i>\"Jadwal hari ini apa saja?\"</i>\n"
-            . "• <i>\"Cek jadwal minggu depan\"</i>\n"
-            . "• <i>\"Cari jadwal rapat\"</i>\n"
             . "• <i>\"Ubah rapat proyek jadi lusa jam 14:00\"</i>\n"
-            . "• <i>\"Hapus jadwal rapat proyek\"</i>\n"
             . "• <i>\"Cek bentrok hari ini\"</i>\n\n"
             . "<b>Perintah Cepat:</b>\n"
             . "/today — Jadwal hari ini\n"
             . "/tomorrow — Jadwal besok\n"
             . "/week — Jadwal minggu ini\n"
+            . "/tasks — Daftar deadline tugas aktif\n"
+            . "/done — Tandai tugas selesai\n"
+            . "/kuliah — Daftar jadwal kuliah\n"
             . "/connect — Hubungkan Google Calendar\n"
             . "/sync — Sinkronkan ke Google Calendar\n"
             . "/help — Tampilkan panduan ini";

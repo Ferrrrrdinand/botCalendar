@@ -146,7 +146,8 @@ final class ContextManager
         if (empty($entities['event_date'])) {
             return 'event_date';
         }
-        if (empty($entities['start_time'])) {
+        // For task deadlines, start_time can default to 23:59:00 without asking
+        if (empty($entities['start_time']) && ($entities['category'] ?? 'schedule') !== 'task') {
             return 'start_time';
         }
 

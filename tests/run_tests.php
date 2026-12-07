@@ -108,5 +108,29 @@ assertSameValue('23:59:00', $fullDay['end_time'], 'Time: satu hari penuh end');
 $tambah = $nlp->analyze('tambahkan jadwal itu', $ref);
 assertSameValue('Itu', $tambah['entities']['title'], 'No leftover "Kan" from tambahkan');
 
+// 7. Assistant features: Task deadlines, complete task, and recurring classes
+$task = $nlp->analyze('Deadline tugas Statkom besok', $ref);
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $task['intent'], 'Task deadline intent');
+assertSameValue('task', $task['entities']['category'], 'Task category detected');
+assertSameValue('2026-12-03', $task['entities']['event_date'], 'Task date');
+
+$checkTasks = $nlp->analyze('Cek daftar tugas', $ref);
+assertSameValue(IntentDetector::CHECK_TASKS, $checkTasks['intent'], 'Intent: CHECK_TASKS');
+
+$doneTask = $nlp->analyze('Tugas Statkom sudah selesai', $ref);
+assertSameValue(IntentDetector::COMPLETE_TASK, $doneTask['intent'], 'Intent: COMPLETE_TASK');
+assertSameValue('Statkom', $doneTask['entities']['title'], 'Complete task title');
+
+$kuliah = $nlp->analyze('Setiap hari Senin jam 08:00 sampai 10:30 kuliah AI di Ruang B201', $ref);
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $kuliah['intent'], 'Recurring class intent');
+assertSameValue('class', $kuliah['entities']['category'], 'Class category detected');
+assertSameValue(true, $kuliah['entities']['is_recurring'], 'Recurring flag detected');
+assertSameValue('08:00:00', $kuliah['entities']['start_time'], 'Class start_time');
+assertSameValue('10:30:00', $kuliah['entities']['end_time'], 'Class end_time');
+assertSameValue('Ruang B201', $kuliah['entities']['location'], 'Class location');
+
+$checkClasses = $nlp->analyze('Jadwal kuliah apa saja?', $ref);
+assertSameValue(IntentDetector::CHECK_CLASSES, $checkClasses['intent'], 'Intent: CHECK_CLASSES');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

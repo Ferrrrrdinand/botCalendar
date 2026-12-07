@@ -140,6 +140,11 @@ final class GoogleCalendarService
         ];
 
         $googleEventId = $schedule['google_event_id'] ?? null;
+        if (!empty($schedule['is_recurring']) && empty($googleEventId)) {
+            $count = max(2, (int) ($schedule['recurrence_count'] ?? 16));
+            $body['recurrence'] = ["RRULE:FREQ=WEEKLY;COUNT={$count}"];
+        }
+
         if (!empty($googleEventId)) {
             $url = self::CALENDAR_BASE . "/calendars/{$calendarId}/events/" . urlencode((string) $googleEventId);
             $res = $this->httpJson('PATCH', $url, $body, $token['access_token']);

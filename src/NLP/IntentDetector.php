@@ -21,6 +21,9 @@ final class IntentDetector
     public const CHECK_CONFLICT = 'CHECK_CONFLICT';
     public const CONNECT_GOOGLE = 'CONNECT_GOOGLE';
     public const SYNC_CALENDAR = 'SYNC_CALENDAR';
+    public const CHECK_TASKS = 'CHECK_TASKS';
+    public const COMPLETE_TASK = 'COMPLETE_TASK';
+    public const CHECK_CLASSES = 'CHECK_CLASSES';
     public const HELP = 'HELP';
 
     private SynonymDictionary $synonyms;
@@ -75,6 +78,15 @@ final class IntentDetector
         if (preg_match('/^\/(conflict|bentrok)\b/u', $raw)) {
             return self::CHECK_CONFLICT;
         }
+        if (preg_match('/^\/(tasks?|tugas|deadline)\b/u', $raw)) {
+            return self::CHECK_TASKS;
+        }
+        if (preg_match('/^\/(done|selesai)\b/u', $raw)) {
+            return self::COMPLETE_TASK;
+        }
+        if (preg_match('/^\/(kuliah|classes)\b/u', $raw)) {
+            return self::CHECK_CLASSES;
+        }
 
         // 2. Google integration intents
         if (preg_match('/\b(hubungkan google|google calendar)\b/u', $text) && !preg_match('/\bsinkronkan kalender\b/u', $text)) {
@@ -94,7 +106,11 @@ final class IntentDetector
             return self::HELP;
         }
 
-        // 5. Delete / Update / Search
+        // 5. Complete Task / Delete / Update / Search
+        if (preg_match('/\b(sudah selesai|selesaikan|tandai selesai|beres|kelar)\b/u', $text)
+            && preg_match('/\b(tugas|deadline|pr|laporan)\b/u', $text)) {
+            return self::COMPLETE_TASK;
+        }
         if (preg_match('/\b(hapus|batalkan|batal)\b/u', $text)) {
             return self::DELETE_SCHEDULE;
         }
@@ -116,6 +132,12 @@ final class IntentDetector
         );
 
         if ($isQueryPhrase) {
+            if (preg_match('/\b(tugas|deadline)\b/u', $text)) {
+                return self::CHECK_TASKS;
+            }
+            if (preg_match('/\bkuliah\b/u', $text)) {
+                return self::CHECK_CLASSES;
+            }
             if (preg_match('/\bhari ini\b/u', $text)) {
                 return self::CHECK_TODAY;
             }
@@ -128,7 +150,13 @@ final class IntentDetector
             return self::READ_SCHEDULE;
         }
 
-        // Direct short queries without verb: "jadwal hari ini", "jadwal besok", "jadwal minggu ini"
+        // Direct short queries without verb: "jadwal hari ini", "jadwal besok", "jadwal minggu ini", "daftar tugas", "jadwal kuliah"
+        if (preg_match('/^(daftar|jadwal)\s+(tugas|deadline)\b/u', $text) || preg_match('/^(tugas|deadline)$/u', $text)) {
+            return self::CHECK_TASKS;
+        }
+        if (preg_match('/^jadwal\s+kuliah\b/u', $text)) {
+            return self::CHECK_CLASSES;
+        }
         if (preg_match('/^jadwal\s+hari ini\b/u', $text)) {
             return self::CHECK_TODAY;
         }

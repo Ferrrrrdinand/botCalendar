@@ -19,16 +19,19 @@ final class ScheduleRepository
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO schedules (
-                user_id, title, description, location, event_date, start_time, end_time,
-                duration_minutes, reminder_minutes, google_event_id, sync_status, status
+                user_id, title, category, description, location, event_date, start_time, end_time,
+                duration_minutes, reminder_minutes, is_recurring, recurrence_count,
+                google_event_id, sync_status, status
              ) VALUES (
-                :user_id, :title, :description, :location, :event_date, :start_time, :end_time,
-                :duration_minutes, :reminder_minutes, :google_event_id, :sync_status, :status
+                :user_id, :title, :category, :description, :location, :event_date, :start_time, :end_time,
+                :duration_minutes, :reminder_minutes, :is_recurring, :recurrence_count,
+                :google_event_id, :sync_status, :status
              )'
         );
         $stmt->execute([
             'user_id' => $data['user_id'],
             'title' => $data['title'],
+            'category' => $data['category'] ?? 'schedule',
             'description' => $data['description'] ?? null,
             'location' => $data['location'] ?? null,
             'event_date' => $data['event_date'],
@@ -36,6 +39,8 @@ final class ScheduleRepository
             'end_time' => $data['end_time'],
             'duration_minutes' => $data['duration_minutes'] ?? 60,
             'reminder_minutes' => $data['reminder_minutes'] ?? 15,
+            'is_recurring' => !empty($data['is_recurring']) ? 1 : 0,
+            'recurrence_count' => $data['recurrence_count'] ?? 1,
             'google_event_id' => $data['google_event_id'] ?? null,
             'sync_status' => $data['sync_status'] ?? 'local_only',
             'status' => $data['status'] ?? 'active',
@@ -189,8 +194,9 @@ final class ScheduleRepository
         }
 
         $allowed = [
-            'title', 'description', 'location', 'event_date', 'start_time', 'end_time',
-            'duration_minutes', 'reminder_minutes', 'google_event_id', 'sync_status', 'status',
+            'title', 'category', 'description', 'location', 'event_date', 'start_time', 'end_time',
+            'duration_minutes', 'reminder_minutes', 'is_recurring', 'recurrence_count',
+            'google_event_id', 'sync_status', 'status',
         ];
         $sets = [];
         $params = ['id' => $id, 'user_id' => $userId];
@@ -214,6 +220,33 @@ final class ScheduleRepository
     public function cancel(int $id, int $userId): bool
     {
         return $this->update($id, $userId, ['status' => 'cancelled']);
+    }
+
+    public function markCompleted(int $id, int $userId): bool
+    {
+        return $this->update($id, $userId, ['status' => 'completed']);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function findByCategory(int $userId, string $category, string $fromDate, int $limit = 30): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM schedules
+             WHERE user_id = :user_id
+               AND category = :category
+               AND event_date >= :from_date
+               AND status = 'active'
+             ORDER BY event_date ASC, start_time ASC
+             LIMIT :lim"
+        );
+        $stmt->bindValue(':user_id', $userId, PDO::PARAM_INT);
+        $stmt->bindValue(':category', $category);
+        $stmt->bindValue(':from_date', $fromDate);
+        $stmt->bindValue(':lim', $limit, PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchAll();
     }
 
     /**

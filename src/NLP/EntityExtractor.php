@@ -35,6 +35,8 @@ final class EntityExtractor
      * @param array{original: string, cleaned: string, normalized: string, tokens: list<string>} $norm
      * @return array{
      *   title: ?string,
+     *   category: 'schedule'|'task'|'class',
+     *   is_recurring: bool,
      *   event_date: ?string,
      *   end_date: ?string,
      *   start_time: ?string,
@@ -56,6 +58,9 @@ final class EntityExtractor
         $eventDate = $dateResult['date'] ?? $timeResult['relative_date'];
         $endDate = $dateResult['end_date'];
 
+        $category = $this->detectCategory($normalized);
+        $isRecurring = (bool) preg_match('/\b(setiap|tiap|rutin|mingguan|per\s+minggu)\b/u', $normalized);
+
         $reminderMinutes = $this->extractReminderMinutes($normalized);
         $location = $this->extractLocation($original);
         $description = $this->extractDescription($original);
@@ -63,6 +68,8 @@ final class EntityExtractor
 
         return [
             'title' => $title,
+            'category' => $category,
+            'is_recurring' => $isRecurring,
             'event_date' => $eventDate,
             'end_date' => $endDate,
             'start_time' => $timeResult['start_time'],
@@ -72,6 +79,20 @@ final class EntityExtractor
             'description' => $description,
             'reminder_minutes' => $reminderMinutes,
         ];
+    }
+
+    /**
+     * @return 'schedule'|'task'|'class'
+     */
+    private function detectCategory(string $normalized): string
+    {
+        if (preg_match('/\b(deadline|tugas|pr|laporan|dikumpulkan|kumpul|submit)\b/u', $normalized)) {
+            return 'task';
+        }
+        if (preg_match('/\b(kuliah|kelas|matkul|praktikum|asistensi|lab|skripsi|uts|uas)\b/u', $normalized)) {
+            return 'class';
+        }
+        return 'schedule';
     }
 
     private function extractReminderMinutes(string $normalized): ?int
@@ -172,17 +193,23 @@ final class EntityExtractor
             $text = (string) preg_replace('/\b(?:pada\s+)?' . preg_quote($dateMatch, '/') . '\b/iu', '', $text);
         }
         $text = (string) preg_replace('/\b(?:pada\s+)?(?:hari\s+ini|besok|lusa|kemarin|hari\s+berikutnya|esok\s+hari|minggu\s+depan|minggu\s+ini|akhir\s+pekan|awal\s+bulan|akhir\s+bulan)\b/iu', '', $text);
+        $text = (string) preg_replace('/\b(?:setiap|tiap|rutin)\s+(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum\'at|sabtu|minggu)\b/iu', '', $text);
         $text = (string) preg_replace('/\b(?:pada\s+)?(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum\'at|sabtu|minggu)(?:\s+depan)?\b/iu', '', $text);
         $text = (string) preg_replace('/\b\d+\s+(?:hari|minggu|bulan)\s+(?:lagi|kedepan|ke depan)\b/iu', '', $text);
+        $text = (string) preg_replace('/\b(?:setiap|tiap|rutin|mingguan|per\s+minggu|dikumpulkan|kumpulkan|deadline)\b/iu', '', $text);
 
         // Strip leading conversational boilerplate (longest alternatives first!)
         $leadingBoilerplate = match ($intent) {
             IntentDetector::DELETE_SCHEDULE => '/^(?:tolong\s+)?(?:hapuskan|hapus|hilangkan|delete|batalkan|batal|cancel|remove)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
             IntentDetector::UPDATE_SCHEDULE => '/^(?:tolong\s+)?(?:ubahkan|ubah|edit|gantikan|ganti|revisi|perbarui|update|geser|pindah|reschedule)(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*/iu',
             IntentDetector::SEARCH_SCHEDULE => '/^(?:tolong\s+)?(?:carikan|cari|search|temukan|find|kapan)(?:\s+(?:jadwal|agenda|acara|kegiatan|ada))?\s*/iu',
+            IntentDetector::COMPLETE_TASK => '/^(?:tolong\s+)?(?:tandai|selesaikan)?\s*(?:tugas|deadline|pr|laporan)?\s*(?:sudah\s+selesai|selesai|beres|kelar)?\s*/iu',
             default => '/^(?:tolong\s+)?(?:saya\s+)?(?:ingin|mau|hendak)?\s*(?:untuk\s+)?(?:buatkan|buat|tambahkan|tambah|catatkan|catat|jadwalkan|bikinkan|bikin|simpan|atur)?(?:\s+(?:jadwal|agenda|acara|kegiatan))?\s*(?:saya\s+)?(?:ada|punya|mau)?\s*(?:jadwal|agenda|acara|kegiatan)?\s*/iu',
         };
         $text = (string) preg_replace($leadingBoilerplate, '', trim($text));
+        if ($intent === IntentDetector::COMPLETE_TASK) {
+            $text = (string) preg_replace('/\s*(?:sudah\s+selesai|selesai|beres|kelar)$/iu', '', trim($text));
+        }
 
         // Clean trailing/leading punctuation and connectors
         $text = trim($text, " \t\n\r\0\x0B,.-:");
