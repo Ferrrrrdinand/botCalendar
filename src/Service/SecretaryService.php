@@ -760,13 +760,15 @@ final class SecretaryService
         $cmd = mb_strtolower(trim($rawText));
 
         return match ($cmd) {
+            '/server_hosts' => $this->hostingManager->checkAllCpanelHosts(),
+            '/server_webs' => $this->hostingManager->checkAllWebsites(),
             '/server_status' => $this->hostingManager->getServerStatus(),
             '/server_db' => $this->hostingManager->getDatabaseStats(),
             '/server_pull' => $this->hostingManager->pullUpdates(),
             '/server_logs' => $this->hostingManager->getErrorLogs(),
             '/server_cron' => $this->hostingManager->runCronNow(),
             '/server_clean' => $this->hostingManager->cleanupDatabase(),
-            default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server pada tombol di bawah ini:</i>",
+            default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server &amp; multi-hosting pada tombol di bawah ini:</i>",
         };
     }
 

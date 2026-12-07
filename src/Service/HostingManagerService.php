@@ -232,4 +232,169 @@ final class HostingManagerService
         $disabled = array_map('trim', explode(',', (string) ini_get('disable_functions')));
         return !in_array('exec', $disabled, true);
     }
+
+    public function checkAllWebsites(): string
+    {
+        try {
+            $sites = $this->pdo->query('SELECT label, url FROM monitored_sites WHERE is_active = 1 ORDER BY id ASC')->fetchAll();
+        } catch (Throwable) {
+            return "⚠️ Tabel <code>monitored_sites</code> belum dimigrasi. Jalankan <code>database/migration_hosting_monitor.sql</code>.";
+        }
+
+        if ($sites === []) {
+            return "🌐 <b>Monitor Website</b>\n\nBelum ada website terdaftar di <code>monitored_sites</code>.";
+        }
+
+        $lines = ["🌐 <b>Status Semua Website &amp; SSL</b>\n"];
+        foreach ($sites as $site) {
+            $label = htmlspecialchars((string) $site['label']);
+            $url = (string) $site['url'];
+
+            $start = microtime(true);
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_NOBODY => false,
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_TIMEOUT => 6,
+                CURLOPT_CONNECTTIMEOUT => 4,
+                CURLOPT_USERAGENT => 'FernovaMonitor/1.0',
+            ]);
+            curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+            $ms = (int) round((microtime(true) - $start) * 1000);
+
+            $sslInfo = $this->checkSslDaysRemaining($url);
+            $icon = ($code >= 200 && $code < 400) ? '🟢' : '🔴';
+            $statusText = $code > 0 ? "HTTP {$code} ({$ms}ms)" : ('Error: ' . htmlspecialchars($err));
+
+            $lines[] = "{$icon} <b>{$label}</b>\n   <code>{$statusText}</code> | SSL: {$sslInfo}";
+        }
+
+        return implode("\n", $lines);
+    }
+
+    public function checkAllCpanelHosts(): string
+    {
+        try {
+            $hosts = $this->pdo->query('SELECT label, cpanel_host, cpanel_user, api_token FROM managed_hosts WHERE is_active = 1 ORDER BY id ASC')->fetchAll();
+        } catch (Throwable) {
+            return "⚠️ Tabel <code>managed_hosts</code> belum dimigrasi. Jalankan <code>database/migration_hosting_monitor.sql</code>.";
+        }
+
+        if ($hosts === []) {
+            return "🏢 <b>Semua Hosting cPanel</b>\n\nBelum ada akun cPanel yang ditambahkan ke tabel <code>managed_hosts</code>.\n\n"
+                . "<i>Buat cPanel API Token di menu <b>Manage API Tokens</b> pada masing-masing cPanel Rumahweb, lalu simpan ke tabel <code>managed_hosts</code>.</i>";
+        }
+
+        $lines = ["🏢 <b>Status Seluruh Hosting cPanel</b>\n"];
+        foreach ($hosts as $h) {
+            $label = htmlspecialchars((string) $h['label']);
+            $host = rtrim((string) $h['cpanel_host'], '/');
+            $user = (string) $h['cpanel_user'];
+            $token = (string) $h['api_token'];
+
+            try {
+                $quota = $this->callCpanelUapi($host, $user, $token, 'Quota', 'get_quota_info');
+                $domains = $this->callCpanelUapi($host, $user, $token, 'DomainInfo', 'list_domains');
+                $dbs = $this->callCpanelUapi($host, $user, $token, 'Mysql', 'list_databases');
+
+                $usedMb = (float) ($quota['data']['megabytes_used'] ?? 0);
+                $limitMb = (float) ($quota['data']['megabyte_limit'] ?? 0);
+                $diskText = $limitMb > 0
+                    ? sprintf('%.1f MB / %.0f MB', $usedMb, $limitMb)
+                    : sprintf('%.1f MB (Unlimited)', $usedMb);
+
+                $domainCount = 0;
+                if (!empty($domains['data']['main_domain'])) {
+                    $domainCount += 1;
+                }
+                $domainCount += count($domains['data']['addon_domains'] ?? []);
+                $domainCount += count($domains['data']['sub_domains'] ?? []);
+                $dbCount = count($dbs['data'] ?? []);
+
+                $lines[] = "🟢 <b>{$label}</b> (<code>{$user}</code>)\n"
+                    . "   💾 Disk: <code>{$diskText}</code>\n"
+                    . "   🌐 Domain/Sub: <b>{$domainCount}</b> | 🗄️ DB: <b>{$dbCount}</b>";
+            } catch (Throwable $e) {
+                $lines[] = "🔴 <b>{$label}</b> (<code>{$user}</code>)\n   ⚠️ " . htmlspecialchars($e->getMessage());
+            }
+        }
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function callCpanelUapi(string $cpanelHost, string $user, string $token, string $module, string $function): array
+    {
+        $base = str_starts_with($cpanelHost, 'http') ? $cpanelHost : ('https://' . $cpanelHost . ':2083');
+        $url = rtrim($base, '/') . "/execute/{$module}/{$function}";
+
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_HTTPHEADER => ["Authorization: cpanel {$user}:{$token}"],
+            CURLOPT_TIMEOUT => 8,
+            CURLOPT_CONNECTTIMEOUT => 4,
+        ]);
+
+        $res = curl_exec($ch);
+        $err = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($res === false || $code >= 400) {
+            throw new \RuntimeException("cPanel API HTTP {$code}: " . ($err ?: 'akses ditolak'));
+        }
+
+        $decoded = json_decode($res, true);
+        if (!is_array($decoded) || empty($decoded['status'])) {
+            $errors = is_array($decoded['errors'] ?? null) ? implode(', ', $decoded['errors']) : 'gagal membaca UAPI';
+            throw new \RuntimeException($errors);
+        }
+
+        return $decoded;
+    }
+
+    private function checkSslDaysRemaining(string $url): string
+    {
+        $host = parse_url($url, PHP_URL_HOST);
+        if (!$host) {
+            return '-';
+        }
+
+        $ctx = stream_context_create([
+            'ssl' => [
+                'capture_peer_cert' => true,
+                'verify_peer' => false,
+                'verify_peer_name' => false,
+            ],
+        ]);
+
+        $client = @stream_socket_client("ssl://{$host}:443", $errno, $errstr, 4, STREAM_CLIENT_CONNECT, $ctx);
+        if ($client === false) {
+            return 'No SSL ❌';
+        }
+
+        $params = stream_context_get_params($client);
+        fclose($client);
+
+        $cert = $params['options']['ssl']['peer_certificate'] ?? null;
+        if (!$cert) {
+            return 'Invalid ⚠️';
+        }
+
+        $parsed = openssl_x509_parse($cert);
+        $validTo = $parsed['validTo_time_t'] ?? null;
+        if (!$validTo) {
+            return 'OK ✅';
+        }
+
+        $days = (int) floor(($validTo - time()) / 86400);
+        return $days >= 0 ? "{$days} hari ✅" : "Expired ❌";
+    }
 }

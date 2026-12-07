@@ -88,7 +88,11 @@ final class TelegramKeyboard
         return [
             'inline_keyboard' => [
                 [
-                    ['text' => '📊 Status Server', 'callback_data' => '/server_status'],
+                    ['text' => '🏢 Semua Hosting', 'callback_data' => '/server_hosts'],
+                    ['text' => '🌐 Cek Semua Web', 'callback_data' => '/server_webs'],
+                ],
+                [
+                    ['text' => '📊 Status Lokal', 'callback_data' => '/server_status'],
                     ['text' => '🗄️ Cek Database', 'callback_data' => '/server_db'],
                 ],
                 [
