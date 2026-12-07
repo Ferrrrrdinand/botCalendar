@@ -153,5 +153,18 @@ assertSameValue('13:00:00', $parsedClasses[1]['start_time'], 'OCR Parser row 2 s
 assertSameValue('Pemrograman Web', $parsedClasses[2]['title'], 'OCR Parser row 3 multi-line title');
 assertSameValue('Ruang C302', $parsedClasses[2]['location'], 'OCR Parser row 3 multi-line room');
 
+// 9. Telegram Reply Keyboard button detection
+assertSameValue(IntentDetector::CHECK_TODAY, $nlp->analyze('📅 Hari Ini', $ref)['intent'], 'Button: Hari Ini');
+assertSameValue(IntentDetector::CHECK_TOMORROW, $nlp->analyze('📆 Besok', $ref)['intent'], 'Button: Besok');
+assertSameValue(IntentDetector::CHECK_WEEK, $nlp->analyze('🗓️ Minggu Ini', $ref)['intent'], 'Button: Minggu Ini');
+assertSameValue(IntentDetector::CHECK_TASKS, $nlp->analyze('📝 Tugas', $ref)['intent'], 'Button: Tugas');
+assertSameValue(IntentDetector::CHECK_CLASSES, $nlp->analyze('🎓 Kuliah', $ref)['intent'], 'Button: Kuliah');
+assertSameValue(IntentDetector::CHECK_CONFLICT, $nlp->analyze('⚠️ Cek Bentrok', $ref)['intent'], 'Button: Cek Bentrok');
+assertSameValue(IntentDetector::SYNC_CALENDAR, $nlp->analyze('☁️ Sync Google', $ref)['intent'], 'Button: Sync Google');
+assertSameValue(IntentDetector::HELP, $nlp->analyze('❓ Bantuan', $ref)['intent'], 'Button: Bantuan');
+$addBtn = $nlp->analyze('➕ Tambah Jadwal', $ref);
+assertSameValue(IntentDetector::CREATE_SCHEDULE, $addBtn['intent'], 'Button: Tambah Jadwal intent');
+assertSameValue(null, $addBtn['entities']['title'], 'Button: Tambah Jadwal prompts for title');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

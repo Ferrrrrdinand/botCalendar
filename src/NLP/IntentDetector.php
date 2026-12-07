@@ -38,29 +38,29 @@ final class IntentDetector
         $text = mb_strtolower(trim($normalizedText));
         $raw = mb_strtolower(trim($originalText));
 
-        // 1. Explicit slash commands
-        if (preg_match('/^\/(start|help)\b/u', $raw)) {
+        // 1. Explicit slash commands & Telegram Reply Keyboard button labels
+        if (preg_match('/^(?:\/(start|help)\b|bantuan$)/u', $text) || str_contains($raw, '❓ bantuan')) {
             return self::HELP;
         }
         if (preg_match('/^\/connect\b/u', $raw)) {
             return self::CONNECT_GOOGLE;
         }
-        if (preg_match('/^\/sync\b/u', $raw)) {
+        if (preg_match('/^\/sync\b/u', $raw) || str_contains($raw, '☁️ sync google')) {
             return self::SYNC_CALENDAR;
         }
-        if (preg_match('/^\/today\b/u', $raw)) {
+        if (preg_match('/^\/today\b/u', $raw) || str_contains($raw, '📅 hari ini')) {
             return self::CHECK_TODAY;
         }
-        if (preg_match('/^\/tomorrow\b/u', $raw)) {
+        if (preg_match('/^\/tomorrow\b/u', $raw) || str_contains($raw, '📆 besok')) {
             return self::CHECK_TOMORROW;
         }
-        if (preg_match('/^\/week\b/u', $raw)) {
+        if (preg_match('/^\/week\b/u', $raw) || str_contains($raw, '🗓️ minggu ini')) {
             return self::CHECK_WEEK;
         }
         if (preg_match('/^\/(list|jadwal)\b/u', $raw)) {
             return self::READ_SCHEDULE;
         }
-        if (preg_match('/^\/(add|buat)\b/u', $raw)) {
+        if (preg_match('/^\/(add|buat)\b/u', $raw) || str_contains($raw, '➕ tambah jadwal')) {
             return self::CREATE_SCHEDULE;
         }
         if (preg_match('/^\/(edit|ubah)\b/u', $raw)) {
@@ -75,16 +75,16 @@ final class IntentDetector
         if (preg_match('/^\/remind(er)?\b/u', $raw)) {
             return self::SET_REMINDER;
         }
-        if (preg_match('/^\/(conflict|bentrok)\b/u', $raw)) {
+        if (preg_match('/^\/(conflict|bentrok)\b/u', $raw) || str_contains($raw, '⚠️ cek bentrok')) {
             return self::CHECK_CONFLICT;
         }
-        if (preg_match('/^\/(tasks?|tugas|deadline)\b/u', $raw)) {
+        if (preg_match('/^\/(tasks?|tugas|deadline)\b/u', $raw) || str_contains($raw, '📝 tugas')) {
             return self::CHECK_TASKS;
         }
         if (preg_match('/^\/(done|selesai)\b/u', $raw)) {
             return self::COMPLETE_TASK;
         }
-        if (preg_match('/^\/(kuliah|classes)\b/u', $raw)) {
+        if (preg_match('/^\/(kuliah|classes)\b/u', $raw) || str_contains($raw, '🎓 kuliah')) {
             return self::CHECK_CLASSES;
         }
 

@@ -23,6 +23,8 @@ final class SecretaryService
     private DateTimeZone $timezone;
     private OcrService $ocr;
     private ClassScheduleImageParser $imageParser;
+    /** @var array<string, mixed>|null */
+    private ?array $lastReplyMarkup = null;
 
     public function __construct(
         private PDO $pdo,
@@ -54,8 +56,29 @@ final class SecretaryService
         ?string $firstName = null,
         ?string $lastName = null
     ): string {
+        $this->lastReplyMarkup = null;
         $user = $this->userRepo->findOrCreateByTelegram($telegramUserId, $chatId, $username, $firstName, $lastName);
         return $this->processUserMessage($user, $chatId, $text);
+    }
+
+    /**
+     * Process an incoming Telegram message and return both HTML text and keyboard markup.
+     *
+     * @return array{text: string, reply_markup: array<string, mixed>}
+     */
+    public function handleTelegramMessage(
+        int $telegramUserId,
+        int $chatId,
+        string $text,
+        ?string $username = null,
+        ?string $firstName = null,
+        ?string $lastName = null
+    ): array {
+        $replyText = $this->handleTextMessage($telegramUserId, $chatId, $text, $username, $firstName, $lastName);
+        return [
+            'text' => $replyText,
+            'reply_markup' => $this->lastReplyMarkup ?? TelegramKeyboard::mainMenuReplyKeyboard(),
+        ];
     }
 
     /**
@@ -153,9 +176,12 @@ final class SecretaryService
         $userId = (int) $user['id'];
         $now = new DateTimeImmutable('now', $this->timezone);
 
+        $isMenuAction = str_starts_with(trim($text), '/')
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓]/u', trim($text)) === 1;
+
         // 1. Check if this message is a follow-up to an active conversation context
-        // Unless user explicitly sends a slash command like /help or /today
-        if (!str_starts_with(trim($text), '/')) {
+        // Unless user explicitly sends a slash command or taps a menu button
+        if (!$isMenuAction) {
             $followUp = $this->contextManager->handleFollowUp($userId, $chatId, $text, $now);
             if ($followUp !== null) {
                 if ($followUp['status'] === 'cancelled' || $followUp['status'] === 'needs_more') {
@@ -183,14 +209,14 @@ final class SecretaryService
             }
         }
 
-        return $this->executeIntent($user, $intent, $entities, $now);
+        return $this->executeIntent($user, $intent, $entities, $now, $text);
     }
 
     /**
      * @param array<string, mixed> $user
      * @param array<string, mixed> $entities
      */
-    private function executeIntent(array $user, string $intent, array $entities, DateTimeImmutable $now): string
+    private function executeIntent(array $user, string $intent, array $entities, DateTimeImmutable $now, string $rawText = ''): string
     {
         $userId = (int) $user['id'];
         $googleConnected = !empty($user['google_connected']);
@@ -211,8 +237,17 @@ final class SecretaryService
             IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
-            default => $this->buildHelpMessage($user['first_name'] ?? null),
+            default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText),
         };
+    }
+
+    private function buildHelpWithKeyboard(?string $firstName, string $rawText): string
+    {
+        $trimmed = mb_strtolower(trim($rawText));
+        if ($trimmed === '/help' || str_contains($trimmed, 'bantuan')) {
+            $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
+        }
+        return $this->buildHelpMessage($firstName);
     }
 
     /**
@@ -598,6 +633,7 @@ final class SecretaryService
             return "📝 <b>Daftar Deadline Tugas</b>\n\nTidak ada tugas aktif! 🎉\n<i>Contoh tambah tugas: \"Deadline tugas Statkom besok jam 23:59\"</i>";
         }
 
+        $this->lastReplyMarkup = TelegramKeyboard::tasksInlineKeyboard($items);
         return $this->formatScheduleList('📝 <b>Daftar Deadline Tugas Aktif</b>', $items, true);
     }
 
@@ -643,8 +679,10 @@ final class SecretaryService
         }
 
         $authUrl = $this->googleCalendar->createAuthorizationUrl($userId);
+        $this->lastReplyMarkup = TelegramKeyboard::connectGoogleInlineKeyboard($authUrl);
+
         return "🔗 <b>Hubungkan Google Calendar</b>\n\n"
-            . "Klik tautan berikut untuk memberikan akses Google Calendar Anda:\n"
+            . "Tekan tombol <b>Login Google Calendar</b> di bawah ini untuk memberikan akses:\n"
             . '<a href="' . htmlspecialchars($authUrl) . "\">👉 Login dengan Google OAuth 2.0</a>\n\n"
             . '<i>Tautan berlaku selama 15 menit.</i>';
     }

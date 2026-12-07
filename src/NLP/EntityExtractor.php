@@ -157,8 +157,9 @@ final class EntityExtractor
     ): ?string {
         $text = $original;
 
-        // Strip leading slash commands
+        // Strip leading slash commands & menu button icons
         $text = (string) preg_replace('/^\/\w+\s*/u', '', $text);
+        $text = (string) preg_replace('/^[➕📅📆🗓️📝🎓⚠️☁️❓]\s*/u', '', trim($text));
 
         // Strip location & description fragments first
         if ($description !== null) {

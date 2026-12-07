@@ -51,7 +51,7 @@ try {
         $userId = (int) ($cq['from']['id'] ?? 0);
         $data = (string) ($cq['data'] ?? '');
         if ($chatId > 0 && $userId > 0 && $data !== '') {
-            $reply = $secretary->handleTextMessage(
+            $res = $secretary->handleTelegramMessage(
                 $userId,
                 $chatId,
                 $data,
@@ -59,7 +59,7 @@ try {
                 $cq['from']['first_name'] ?? null,
                 $cq['from']['last_name'] ?? null
             );
-            $telegram->sendMessage($chatId, $reply);
+            $telegram->sendMessage($chatId, $res['text'], 'HTML', $res['reply_markup']);
         }
     } elseif (isset($update['message']['text'])) {
         $msg = $update['message'];
@@ -68,7 +68,7 @@ try {
         $telegramUserId = (int) ($from['id'] ?? $chatId);
         $text = (string) $msg['text'];
 
-        $reply = $secretary->handleTextMessage(
+        $res = $secretary->handleTelegramMessage(
             $telegramUserId,
             $chatId,
             $text,
@@ -77,7 +77,7 @@ try {
             $from['last_name'] ?? null
         );
 
-        $telegram->sendMessage($chatId, $reply);
+        $telegram->sendMessage($chatId, $res['text'], 'HTML', $res['reply_markup']);
     } elseif (isset($update['message']['photo']) && is_array($update['message']['photo'])) {
         $msg = $update['message'];
         $chatId = (int) $msg['chat']['id'];
@@ -103,7 +103,7 @@ try {
                     $from['first_name'] ?? null,
                     $from['last_name'] ?? null
                 );
-                $telegram->sendMessage($chatId, $reply);
+                $telegram->sendMessage($chatId, $reply, 'HTML', \App\Service\TelegramKeyboard::mainMenuReplyKeyboard());
             }
         }
     }
