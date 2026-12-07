@@ -97,7 +97,7 @@ final class Container
             $tz
         );
 
-        return new SecretaryService(
+        $sec = new SecretaryService(
             $pdo,
             $nlp,
             $contextManager,
@@ -115,5 +115,7 @@ final class Container
             new TransactionRepository($pdo),
             new IcsSyncService($tz)
         );
+        $sec->setTelegramClient($this->telegram());
+        return $sec;
     }
 }

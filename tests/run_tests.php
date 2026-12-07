@@ -229,5 +229,10 @@ assertSameValue('daily', $daily['entities']['recurrence_type'], 'Daily recurrenc
 $monthly = $nlp->analyze('Setiap tanggal 1 bayar kos jam 09:00', $ref);
 assertSameValue('monthly', $monthly['entities']['recurrence_type'], 'Monthly recurrence');
 
+// 14. Group Admin commands
+assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/kick', $ref)['intent'], 'Group: /kick');
+assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/invite', $ref)['intent'], 'Group: /invite');
+assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/admins', $ref)['intent'], 'Group: /admins');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

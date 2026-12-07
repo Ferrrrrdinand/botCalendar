@@ -362,6 +362,26 @@ final class TelegramKeyboard
         ];
     }
 
+    /**
+     * Inline buttons for Group Admin tools inside a Telegram group.
+     *
+     * @return array<string, mixed>
+     */
+    public static function groupAdminInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🔗 Buat Link Undangan', 'callback_data' => '/invite'],
+                    ['text' => '👮 Daftar Admin', 'callback_data' => '/admins'],
+                ],
+                [
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
+    }
+
     private static function fitCallback(string $prefix, string $title): string
     {
         $t = mb_substr($title, 0, 45);

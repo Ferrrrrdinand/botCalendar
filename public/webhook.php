@@ -103,6 +103,14 @@ try {
         $telegramUserId = (int) ($from['id'] ?? $chatId);
         $text = (string) $msg['text'];
 
+        if (isset($msg['reply_to_message'])) {
+            $secretary->setReplyContext(
+                (int) ($msg['reply_to_message']['message_id'] ?? 0),
+                (int) ($msg['reply_to_message']['from']['id'] ?? 0),
+                (string) ($msg['reply_to_message']['from']['first_name'] ?? $msg['reply_to_message']['from']['username'] ?? 'Member')
+            );
+        }
+
         $res = $secretary->handleTelegramMessage(
             $telegramUserId,
             $chatId,

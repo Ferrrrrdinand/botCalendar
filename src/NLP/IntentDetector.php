@@ -29,6 +29,7 @@ final class IntentDetector
     public const MANAGE_NOTES = 'MANAGE_NOTES';
     public const FINANCE = 'FINANCE';
     public const SYNC_ILMU = 'SYNC_ILMU';
+    public const GROUP_ADMIN = 'GROUP_ADMIN';
     public const HELP = 'HELP';
 
     private SynonymDictionary $synonyms;
@@ -106,6 +107,11 @@ final class IntentDetector
         }
         if (preg_match('/^\/ilmu(_sync)?\b/u', $raw) || str_contains($raw, '🎓 sync ilmu2')) {
             return self::SYNC_ILMU;
+        }
+        if (preg_match('/^\/(kick|ban|mute|unmute|invite|pin|admins|group_admin)\b/u', $raw)
+            || str_contains($raw, '🔗 link undangan')
+            || str_contains($raw, '👮 admin grup')) {
+            return self::GROUP_ADMIN;
         }
 
         // Finance natural phrases (e.g. "Keluar 25rb makan siang", "Masuk 500rb proyek", "Beli kopi 18.000")

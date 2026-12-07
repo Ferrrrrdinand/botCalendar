@@ -32,6 +32,10 @@ final class SecretaryService
     private ?IcsSyncService $icsSync;
     /** @var array<string, mixed>|null */
     private ?array $lastReplyMarkup = null;
+    private int $replyMessageId = 0;
+    private int $replyUserId = 0;
+    private string $replyUserName = '';
+    private ?TelegramClient $telegramClient = null;
 
     public function __construct(
         private PDO $pdo,
@@ -58,6 +62,18 @@ final class SecretaryService
         $this->noteRepo = $noteRepo;
         $this->transactionRepo = $transactionRepo;
         $this->icsSync = $icsSync;
+    }
+
+    public function setReplyContext(int $messageId, int $userId, string $userName = 'Member'): void
+    {
+        $this->replyMessageId = $messageId;
+        $this->replyUserId = $userId;
+        $this->replyUserName = $userName;
+    }
+
+    public function setTelegramClient(TelegramClient $client): void
+    {
+        $this->telegramClient = $client;
     }
 
     /**
@@ -305,6 +321,7 @@ final class SecretaryService
             IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
             IntentDetector::FINANCE => $this->handleFinance($userId, $rawText, $now),
             IntentDetector::SYNC_ILMU => $this->handleSyncIlmu($user, $rawText, $now),
+            IntentDetector::GROUP_ADMIN => $this->handleGroupAdmin($user, $rawText),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText, $isOwner),
@@ -1151,6 +1168,143 @@ final class SecretaryService
             '• Event kalender terbaca: <b>' . count($events) . "</b>\n"
             . "• Tugas/deadline baru diimpor: <b>{$imported}</b>\n"
             . '• Pengingat: otomatis diset <b>H-1 hari &amp; H-5 jam</b>'
+        );
+    }
+
+    /**
+     * Group Admin moderation & invite tools (/kick, /ban, /mute, /unmute, /invite, /pin, /admins).
+     *
+     * @param array<string, mixed> $user
+     */
+    private function handleGroupAdmin(array $user, string $rawText): string
+    {
+        $groupChatId = $user['active_group_chat_id'] ?? null;
+        if ($groupChatId === null || (int) $groupChatId >= 0) {
+            return ResponseFormatter::card(
+                '👮 <b>Perintah Admin Grup</b>',
+                "Perintah ini hanya berlaku di dalam <b>Grup Telegram</b> (dengan bot sebagai Admin).\n\n"
+                . "• Reply pesan member + ketik <code>/kick</code> (keluarkan)\n"
+                . "• Reply pesan member + ketik <code>/ban</code> (blokir permanen)\n"
+                . "• Reply pesan member + ketik <code>/mute</code> / <code>/unmute</code>\n"
+                . "• Reply pesan + ketik <code>/pin</code> (sematkan pesan)\n"
+                . "• Ketik <code>/invite</code> (buat link undangan untuk tambah member)\n"
+                . "• Ketik <code>/admins</code> (lihat daftar admin grup)"
+            );
+        }
+
+        if ($this->telegramClient === null) {
+            return '⚠️ Telegram client tidak tersedia.';
+        }
+
+        $gid = (int) $groupChatId;
+        $senderTgId = (int) ($user['telegram_user_id'] ?? 0);
+
+        // Verify sender is Group Admin/Creator OR Bot Owner
+        $isAllowed = $this->isOwner($user);
+        if (!$isAllowed && $senderTgId > 0) {
+            try {
+                $member = $this->telegramClient->getChatMember($gid, $senderTgId);
+                $status = (string) ($member['result']['status'] ?? '');
+                $isAllowed = in_array($status, ['creator', 'administrator'], true);
+            } catch (Throwable) {
+                $isAllowed = false;
+            }
+        }
+
+        if (!$isAllowed) {
+            return '⛔ Hanya <b>Admin Grup</b> atau <b>Owner</b> yang bisa menjalankan perintah ini.';
+        }
+
+        $cmd = mb_strtolower(trim(explode(' ', trim($rawText))[0]));
+        $this->lastReplyMarkup = TelegramKeyboard::groupAdminInlineKeyboard();
+
+        try {
+            if ($cmd === '/invite' || str_contains(mb_strtolower($rawText), 'link undangan')) {
+                $res = $this->telegramClient->createChatInviteLink($gid, 'Undangan Bot');
+                $link = $res['result']['invite_link'] ?? null;
+                if (!$link) {
+                    return '⚠️ Gagal membuat link undangan. Pastikan bot memiliki hak <b>Invite Users via Link</b> sebagai Admin.';
+                }
+                return ResponseFormatter::card(
+                    '🔗 <b>Link Undangan Grup</b>',
+                    "Bagikan link ini untuk menambahkan member baru ke grup:\n\n{$link}"
+                );
+            }
+
+            if ($cmd === '/admins' || str_contains(mb_strtolower($rawText), 'admin grup')) {
+                $res = $this->telegramClient->getChatAdministrators($gid);
+                $admins = $res['result'] ?? [];
+                $lines = [];
+                foreach ($admins as $idx => $a) {
+                    $u = $a['user'] ?? [];
+                    $name = htmlspecialchars((string) ($u['first_name'] ?? $u['username'] ?? 'Admin'));
+                    $role = ($a['status'] ?? '') === 'creator' ? '👑 Creator' : '🛡️ Admin';
+                    $lines[] = ($idx + 1) . ". {$role} — <b>{$name}</b>";
+                }
+                return ResponseFormatter::card('👮 <b>Daftar Admin Grup</b>', implode("\n", $lines));
+            }
+
+            if ($cmd === '/pin') {
+                if ($this->replyMessageId <= 0) {
+                    return '📌 <b>Reply</b> pesan yang ingin di-pin lalu ketik <code>/pin</code>.';
+                }
+                $res = $this->telegramClient->pinChatMessage($gid, $this->replyMessageId);
+                return !empty($res['ok']) ? '📌 Pesan berhasil di-pin!' : '⚠️ Gagal pin pesan. Pastikan bot Admin dengan izin Pin Messages.';
+            }
+
+            // /kick, /ban, /mute, /unmute require replying to target member (or passing numeric user_id)
+            $targetId = $this->replyUserId;
+            $targetName = htmlspecialchars($this->replyUserName ?: 'Member');
+            if ($targetId <= 0 && preg_match('/\b(\d{5,15})\b/', $rawText, $m)) {
+                $targetId = (int) $m[1];
+                $targetName = "User <code>{$targetId}</code>";
+            }
+            if ($targetId <= 0) {
+                return "⚠️ <b>Reply</b> ke pesan member yang ingin ditindak lalu ketik <code>{$cmd}</code>.";
+            }
+
+            if ($cmd === '/kick') {
+                $res = $this->telegramClient->banChatMember($gid, $targetId);
+                if (!empty($res['ok'])) {
+                    $this->telegramClient->unbanChatMember($gid, $targetId, true);
+                    return "👢 <b>{$targetName}</b> telah dikeluarkan (kick) dari grup.";
+                }
+                return '⚠️ Gagal kick member: ' . htmlspecialchars((string) ($res['description'] ?? 'Pastikan bot Admin & target bukan Admin.'));
+            }
+
+            if ($cmd === '/ban') {
+                $res = $this->telegramClient->banChatMember($gid, $targetId);
+                return !empty($res['ok'])
+                    ? "🚫 <b>{$targetName}</b> telah di-ban dari grup."
+                    : '⚠️ Gagal ban member: ' . htmlspecialchars((string) ($res['description'] ?? 'Pastikan bot Admin.'));
+            }
+
+            if ($cmd === '/mute') {
+                $res = $this->telegramClient->restrictChatMember($gid, $targetId, false);
+                return !empty($res['ok'])
+                    ? "🔇 <b>{$targetName}</b> telah di-mute (tidak bisa mengirim pesan)."
+                    : '⚠️ Gagal mute member: ' . htmlspecialchars((string) ($res['description'] ?? 'Pastikan bot Admin.'));
+            }
+
+            if ($cmd === '/unmute') {
+                $res = $this->telegramClient->restrictChatMember($gid, $targetId, true);
+                return !empty($res['ok'])
+                    ? "🔊 <b>{$targetName}</b> sudah di-unmute (bisa mengirim pesan lagi)."
+                    : '⚠️ Gagal unmute member: ' . htmlspecialchars((string) ($res['description'] ?? 'Pastikan bot Admin.'));
+            }
+        } catch (Throwable $e) {
+            return '⚠️ Error Admin Grup: ' . htmlspecialchars($e->getMessage());
+        }
+
+        return ResponseFormatter::card(
+            '👮 <b>Panel Admin Grup</b>',
+            "Gunakan perintah berikut di grup:\n"
+            . "• Reply pesan + <code>/kick</code>\n"
+            . "• Reply pesan + <code>/ban</code>\n"
+            . "• Reply pesan + <code>/mute</code> / <code>/unmute</code>\n"
+            . "• Reply pesan + <code>/pin</code>\n"
+            . "• <code>/invite</code> — Buat link undangan\n"
+            . "• <code>/admins</code> — Daftar admin grup"
         );
     }
 

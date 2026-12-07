@@ -118,6 +118,81 @@ final class TelegramClient
     /**
      * @return array<string, mixed>
      */
+    public function getChatMember(int $chatId, int $userId): array
+    {
+        return $this->request('getChatMember', ['chat_id' => $chatId, 'user_id' => $userId]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getChatAdministrators(int $chatId): array
+    {
+        return $this->request('getChatAdministrators', ['chat_id' => $chatId]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function banChatMember(int $chatId, int $userId): array
+    {
+        return $this->request('banChatMember', ['chat_id' => $chatId, 'user_id' => $userId]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function unbanChatMember(int $chatId, int $userId, bool $onlyIfBanned = false): array
+    {
+        return $this->request('unbanChatMember', [
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+            'only_if_banned' => $onlyIfBanned,
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function restrictChatMember(int $chatId, int $userId, bool $canSendMessages): array
+    {
+        return $this->request('restrictChatMember', [
+            'chat_id' => $chatId,
+            'user_id' => $userId,
+            'permissions' => [
+                'can_send_messages' => $canSendMessages,
+                'can_send_audios' => $canSendMessages,
+                'can_send_documents' => $canSendMessages,
+                'can_send_photos' => $canSendMessages,
+                'can_send_videos' => $canSendMessages,
+                'can_send_other_messages' => $canSendMessages,
+            ],
+        ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function createChatInviteLink(int $chatId, ?string $name = null): array
+    {
+        $payload = ['chat_id' => $chatId];
+        if ($name !== null) {
+            $payload['name'] = $name;
+        }
+        return $this->request('createChatInviteLink', $payload);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function pinChatMessage(int $chatId, int $messageId): array
+    {
+        return $this->request('pinChatMessage', ['chat_id' => $chatId, 'message_id' => $messageId]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     public function getFile(string $fileId): array
     {
         return $this->request('getFile', ['file_id' => $fileId]);
