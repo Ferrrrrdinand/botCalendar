@@ -53,6 +53,13 @@ final class ClassScheduleImageParser
     public function parse(string $ocrText, ?DateTimeImmutable $reference = null): array
     {
         $now = $reference ?? new DateTimeImmutable('now', $this->timezone);
+
+        // First try structured KRS table row parsing (e.g. "1 IF261118 METODE NUMERIK 3 C081 Senin ... 1300 1530")
+        $krsResults = $this->parseKrsTable($ocrText, $now);
+        if ($krsResults !== []) {
+            return $krsResults;
+        }
+
         $lines = preg_split('/\r\n|\r|\n/', $ocrText) ?: [];
 
         $results = [];
@@ -146,6 +153,95 @@ final class ClassScheduleImageParser
         }
 
         return $results;
+    }
+
+    /**
+     * Parse Indonesian university KRS tables containing Course Code + Day + 4-digit times (e.g. 0700 0930).
+     *
+     * @return list<array{
+     *   day_name: string,
+     *   event_date: string,
+     *   start_time: string,
+     *   end_time: string,
+     *   duration_minutes: int,
+     *   title: string,
+     *   location: ?string
+     * }>
+     */
+    private function parseKrsTable(string $ocrText, DateTimeImmutable $now): array
+    {
+        // Normalize line breaks inside a row by splitting on course codes like IF261118, UV21012, etc.
+        $flat = trim((string) preg_replace('/[\r\n\t]+/u', ' ', $ocrText));
+        $flat = (string) preg_replace('/\s+/u', ' ', $flat);
+
+        $weekdayRegex = implode('|', array_keys(self::WEEKDAYS));
+        // Match segments starting with optional row number + Course Code (2-4 letters + 4-6 digits)
+        if (!preg_match_all('/(?:\b\d{1,2}\s+)?\b([A-Z]{2,4}\d{4,6})\b\s+(.+?)(?=(?:\b\d{1,2}\s+)?\b[A-Z]{2,4}\d{4,6}\b|$)/u', $flat, $matches, PREG_SET_ORDER)) {
+            return [];
+        }
+
+        $results = [];
+        foreach ($matches as $m) {
+            $code = $m[1];
+            $body = trim($m[2]);
+
+            // Look for Weekday + ... + StartTime(HHMM or HH:MM) + EndTime(HHMM or HH:MM)
+            if (!preg_match('/\b(' . $weekdayRegex . ')\b\s+(.+?)\s+(\d{2}:?\d{2})\s*(?:-|–|to|s\/d)?\s*(\d{2}:?\d{2})\b/iu', $body, $rowMatch)) {
+                continue;
+            }
+
+            $dayKey = mb_strtolower($rowMatch[1]);
+            $roomRaw = trim($rowMatch[2], " \t,-|");
+            $timeStart = $this->parseFourDigitOrColonTime($rowMatch[3]);
+            $timeEnd = $this->parseFourDigitOrColonTime($rowMatch[4]);
+            if ($timeStart === null || $timeEnd === null) {
+                continue;
+            }
+
+            [$sh, $sm] = array_map('intval', explode(':', $timeStart));
+            [$eh, $em] = array_map('intval', explode(':', $timeEnd));
+            $dur = ($eh * 60 + $em) - ($sh * 60 + $sm);
+            if ($dur <= 0) {
+                $dur = 100;
+            }
+
+            // Everything before Weekday is: "<Title> <SKS> <Kelas>"
+            $beforeDay = trim((string) strstr($body, $rowMatch[0], true));
+            // Strip trailing SKS (1-2 digits) + Kelas (e.g. C081, G365, A081)
+            $title = (string) preg_replace('/\s+\d{1,2}\s+[A-Z0-9]{2,6}$/iu', '', $beforeDay);
+            $title = trim($title, " \t,-|");
+            if ($title === '') {
+                $title = $code;
+            }
+
+            $results[] = $this->buildEntry(
+                $dayKey,
+                [
+                    'start_time' => $timeStart,
+                    'end_time' => $timeEnd,
+                    'duration_minutes' => $dur,
+                ],
+                $title,
+                $roomRaw !== '' ? $roomRaw : null,
+                $now
+            );
+        }
+
+        return $results;
+    }
+
+    private function parseFourDigitOrColonTime(string $raw): ?string
+    {
+        $clean = str_replace(':', '', trim($raw));
+        if (!preg_match('/^(\d{2})(\d{2})$/', $clean, $m)) {
+            return null;
+        }
+        $h = (int) $m[1];
+        $min = (int) $m[2];
+        if ($h > 23 || $min > 59) {
+            return null;
+        }
+        return sprintf('%02d:%02d:00', $h, $min);
     }
 
     /**

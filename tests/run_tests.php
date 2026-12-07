@@ -166,5 +166,27 @@ $addBtn = $nlp->analyze('➕ Tambah Jadwal', $ref);
 assertSameValue(IntentDetector::CREATE_SCHEDULE, $addBtn['intent'], 'Button: Tambah Jadwal intent');
 assertSameValue(null, $addBtn['entities']['title'], 'Button: Tambah Jadwal prompts for title');
 
+// 10. Real UPN Jatim KRS table format (8 courses)
+$krsOcr = <<<TEXT
+No Kode Mata Kuliah SKS Kelas Hari R.Kelas MulaiJam SampaiJam Kunci Prasyarat Setujui Hapus
+1 IF261118 METODE NUMERIK 3 C081 Senin Twin Tower B, Lantai 7, RUANG KELAS 705 1300 1530 tp
+2 UV21012 Kewirausahaan 3 G365 Senin Gedung Kuliah Bersama 1, Lantai 2, 2.5 0700 0930 tp
+3 IF261117 BASIS DATA LANJUT 3 A081 Senin Twin Tower B, Lantai 7, RUANG KELAS 705 0935 1200 tp
+4 IF261113 SISTEM OPERASI 3 F081 Selasa FIK-2, Lantai 1, 107 0935 1200 tp
+5 UV21011 BELA NEGARA 3 G101 Selasa Gedung Kuliah Bersama 1, Lantai 2, 2.2 0700 0930 tp
+6 IF261115 STATISTIK KOMPUTASI 3 C081 Rabu FIK-2, Lantai 1, 107 0935 1200 tp
+7 IF261114 PEMROGRAMAN LANJUT 3 C081 Kamis FIK-1, Lantai 2, 203 0935 1200 tp
+8 IF261116 STRUKTUR DATA 3 E081 Jumat FIK-1, Lantai 2, 201 0830 1100 tp
+TEXT;
+
+$krsParsed = $imgParser->parse($krsOcr, $ref);
+assertSameValue(8, count($krsParsed), 'KRS Parser: extracts all 8 courses');
+assertSameValue('METODE NUMERIK', $krsParsed[0]['title'], 'KRS row 1 title');
+assertSameValue('13:00:00', $krsParsed[0]['start_time'], 'KRS row 1 start_time');
+assertSameValue('15:30:00', $krsParsed[0]['end_time'], 'KRS row 1 end_time');
+assertSameValue('Twin Tower B, Lantai 7, RUANG KELAS 705', $krsParsed[0]['location'], 'KRS row 1 room');
+assertSameValue('STRUKTUR DATA', $krsParsed[7]['title'], 'KRS row 8 title');
+assertSameValue('08:30:00', $krsParsed[7]['start_time'], 'KRS row 8 start_time');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);
