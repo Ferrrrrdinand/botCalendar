@@ -19,17 +19,18 @@ final class ScheduleRepository
     {
         $stmt = $this->pdo->prepare(
             'INSERT INTO schedules (
-                user_id, title, category, description, location, event_date, start_time, end_time,
-                duration_minutes, reminder_minutes, is_recurring, recurrence_count,
+                user_id, group_chat_id, title, category, description, location, event_date, start_time, end_time,
+                duration_minutes, reminder_minutes, is_recurring, recurrence_type, recurrence_count,
                 google_event_id, sync_status, status
              ) VALUES (
-                :user_id, :title, :category, :description, :location, :event_date, :start_time, :end_time,
-                :duration_minutes, :reminder_minutes, :is_recurring, :recurrence_count,
+                :user_id, :group_chat_id, :title, :category, :description, :location, :event_date, :start_time, :end_time,
+                :duration_minutes, :reminder_minutes, :is_recurring, :recurrence_type, :recurrence_count,
                 :google_event_id, :sync_status, :status
              )'
         );
         $stmt->execute([
             'user_id' => $data['user_id'],
+            'group_chat_id' => $data['group_chat_id'] ?? null,
             'title' => $data['title'],
             'category' => $data['category'] ?? 'schedule',
             'description' => $data['description'] ?? null,
@@ -40,6 +41,7 @@ final class ScheduleRepository
             'duration_minutes' => $data['duration_minutes'] ?? 60,
             'reminder_minutes' => $data['reminder_minutes'] ?? 15,
             'is_recurring' => !empty($data['is_recurring']) ? 1 : 0,
+            'recurrence_type' => $data['recurrence_type'] ?? 'none',
             'recurrence_count' => $data['recurrence_count'] ?? 1,
             'google_event_id' => $data['google_event_id'] ?? null,
             'sync_status' => $data['sync_status'] ?? 'local_only',
@@ -76,8 +78,18 @@ final class ScheduleRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function findByDate(int $userId, string $date): array
+    public function findByDate(int $userId, string $date, ?int $groupChatId = null): array
     {
+        if ($groupChatId !== null && $groupChatId < 0) {
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM schedules
+                 WHERE (group_chat_id = :gid OR user_id = :user_id) AND event_date = :event_date AND status = 'active'
+                 ORDER BY start_time ASC"
+            );
+            $stmt->execute(['gid' => $groupChatId, 'user_id' => $userId, 'event_date' => $date]);
+            return $stmt->fetchAll();
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id AND event_date = :event_date AND status = 'active'
@@ -90,8 +102,25 @@ final class ScheduleRepository
     /**
      * @return list<array<string, mixed>>
      */
-    public function findByDateRange(int $userId, string $startDate, string $endDate): array
+    public function findByDateRange(int $userId, string $startDate, string $endDate, ?int $groupChatId = null): array
     {
+        if ($groupChatId !== null && $groupChatId < 0) {
+            $stmt = $this->pdo->prepare(
+                "SELECT * FROM schedules
+                 WHERE (group_chat_id = :gid OR user_id = :user_id)
+                   AND event_date BETWEEN :start_date AND :end_date
+                   AND status = 'active'
+                 ORDER BY event_date ASC, start_time ASC"
+            );
+            $stmt->execute([
+                'gid' => $groupChatId,
+                'user_id' => $userId,
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+            ]);
+            return $stmt->fetchAll();
+        }
+
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id
@@ -215,6 +244,20 @@ final class ScheduleRepository
         $sql = 'UPDATE schedules SET ' . implode(', ', $sets) . ' WHERE id = :id AND user_id = :user_id';
         $stmt = $this->pdo->prepare($sql);
         return $stmt->execute($params);
+    }
+
+    /**
+     * @return ?array<string, mixed>
+     */
+    public function findByIlmuUid(int $userId, string $uid): ?array
+    {
+        $like = '%[ILMU:' . $uid . ']%';
+        $stmt = $this->pdo->prepare(
+            'SELECT * FROM schedules WHERE user_id = :user_id AND description LIKE :uid LIMIT 1'
+        );
+        $stmt->execute(['user_id' => $userId, 'uid' => $like]);
+        $row = $stmt->fetch();
+        return $row !== false ? $row : null;
     }
 
     public function cancel(int $id, int $userId): bool

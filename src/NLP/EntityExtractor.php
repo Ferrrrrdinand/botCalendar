@@ -59,7 +59,8 @@ final class EntityExtractor
         $endDate = $dateResult['end_date'];
 
         $category = $this->detectCategory($normalized);
-        $isRecurring = (bool) preg_match('/\b(setiap|tiap|rutin|mingguan|per\s+minggu)\b/u', $normalized);
+        $recurrenceType = $this->detectRecurrenceType($normalized);
+        $isRecurring = $recurrenceType !== 'none';
 
         $reminderMinutes = $this->extractReminderMinutes($normalized);
         $location = $this->extractLocation($original);
@@ -70,6 +71,7 @@ final class EntityExtractor
             'title' => $title,
             'category' => $category,
             'is_recurring' => $isRecurring,
+            'recurrence_type' => $recurrenceType,
             'event_date' => $eventDate,
             'end_date' => $endDate,
             'start_time' => $timeResult['start_time'],
@@ -79,6 +81,23 @@ final class EntityExtractor
             'description' => $description,
             'reminder_minutes' => $reminderMinutes,
         ];
+    }
+
+    /**
+     * @return 'none'|'daily'|'weekly'|'monthly'
+     */
+    private function detectRecurrenceType(string $normalized): string
+    {
+        if (preg_match('/\b(setiap\s+hari|tiap\s+hari|harian)\b/u', $normalized)) {
+            return 'daily';
+        }
+        if (preg_match('/\b((?:setiap|tiap)\s+(?:bulan|tanggal\s+\d+|tgl\s+\d+)|bulanan)\b/u', $normalized)) {
+            return 'monthly';
+        }
+        if (preg_match('/\b(setiap|tiap|rutin|mingguan|per\s+minggu)\b/u', $normalized)) {
+            return 'weekly';
+        }
+        return 'none';
     }
 
     /**
@@ -197,7 +216,7 @@ final class EntityExtractor
         $text = (string) preg_replace('/\b(?:setiap|tiap|rutin)\s+(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum\'at|sabtu|minggu)\b/iu', '', $text);
         $text = (string) preg_replace('/\b(?:pada\s+)?(?:hari\s+)?(?:senin|selasa|rabu|kamis|jumat|jum\'at|sabtu|minggu)(?:\s+depan)?\b/iu', '', $text);
         $text = (string) preg_replace('/\b\d+\s+(?:hari|minggu|bulan)\s+(?:lagi|kedepan|ke depan)\b/iu', '', $text);
-        $text = (string) preg_replace('/\b(?:setiap|tiap|rutin|mingguan|per\s+minggu|dikumpulkan|kumpulkan|deadline)\b/iu', '', $text);
+        $text = (string) preg_replace('/\b(?:setiap|tiap|rutin|harian|bulanan|mingguan|per\s+minggu|dikumpulkan|kumpulkan|deadline)\b/iu', '', $text);
 
         // Strip leading conversational boilerplate (longest alternatives first!)
         $leadingBoilerplate = match ($intent) {

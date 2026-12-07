@@ -27,6 +27,8 @@ final class IntentDetector
     public const MANAGE_SERVER = 'MANAGE_SERVER';
     public const DAILY_SUMMARY = 'DAILY_SUMMARY';
     public const MANAGE_NOTES = 'MANAGE_NOTES';
+    public const FINANCE = 'FINANCE';
+    public const SYNC_ILMU = 'SYNC_ILMU';
     public const HELP = 'HELP';
 
     private SynonymDictionary $synonyms;
@@ -98,6 +100,17 @@ final class IntentDetector
         }
         if (preg_match('/^\/(notes?|delnote|catatan)\b/u', $raw) || str_contains($raw, '📒 catatan') || preg_match('/^(catatan|note)\s*:/iu', $raw)) {
             return self::MANAGE_NOTES;
+        }
+        if (preg_match('/^\/(keuangan|finance|deltrans)\b/u', $raw) || str_contains($raw, '💰 keuangan')) {
+            return self::FINANCE;
+        }
+        if (preg_match('/^\/ilmu(_sync)?\b/u', $raw) || str_contains($raw, '🎓 sync ilmu2')) {
+            return self::SYNC_ILMU;
+        }
+
+        // Finance natural phrases (e.g. "Keluar 25rb makan siang", "Masuk 500rb proyek", "Beli kopi 18.000")
+        if ((new FinanceParser())->parse($originalText) !== null) {
+            return self::FINANCE;
         }
 
         // 2. Google integration intents

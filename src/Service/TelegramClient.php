@@ -39,6 +39,49 @@ final class TelegramClient
     }
 
     /**
+     * Send a local file (e.g. SQL database backup) as a Telegram document.
+     *
+     * @return array<string, mixed>
+     */
+    public function sendDocument(int $chatId, string $filePath, string $caption = ''): array
+    {
+        if ($this->botToken === '') {
+            throw new RuntimeException('TELEGRAM_BOT_TOKEN is not configured.');
+        }
+
+        $ch = curl_init($this->baseUrl . '/sendDocument');
+        if ($ch === false) {
+            throw new RuntimeException('Failed to initialize cURL.');
+        }
+
+        $post = [
+            'chat_id' => $chatId,
+            'document' => new \CURLFile($filePath),
+        ];
+        if ($caption !== '') {
+            $post['caption'] = $caption;
+            $post['parse_mode'] = 'HTML';
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_POST => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_POSTFIELDS => $post,
+            CURLOPT_TIMEOUT => 30,
+        ]);
+
+        $response = curl_exec($ch);
+        $error = curl_error($ch);
+        curl_close($ch);
+
+        if ($response === false) {
+            throw new RuntimeException('Telegram sendDocument failed: ' . $error);
+        }
+
+        return json_decode($response, true) ?: [];
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function answerCallbackQuery(string $callbackQueryId, string $text = ''): array

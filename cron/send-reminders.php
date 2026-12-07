@@ -71,6 +71,67 @@ foreach ($dueReminders as $rem) {
 
 $purged = $contextRepo->purgeExpired($nowStr);
 
+// Morning Briefing: between 06:55 and 07:15 WIB once per day
+$briefingSent = 0;
+$hhmm = $now->format('H:i');
+if ($hhmm >= '06:55' && $hhmm <= '07:15') {
+    $today = $now->format('Y-m-d');
+    try {
+        $users = $pdo->query(
+            "SELECT * FROM users WHERE morning_briefing = 1 AND (last_briefing_date IS NULL OR last_briefing_date < '{$today}')"
+        )->fetchAll();
+
+        $scheduleRepo = new \App\Repository\ScheduleRepository($pdo);
+        foreach ($users as $u) {
+            $uid = (int) $u['id'];
+            $todayItems = $scheduleRepo->findByDate($uid, $today);
+            $classesToday = $scheduleRepo->findByCategoryAndDate($uid, 'class', $today);
+            $activeTasks = $scheduleRepo->findByCategory($uid, 'task', $today, 5);
+
+            $body = '📅 <b>Tanggal:</b> ' . $today . "\n"
+                . '📌 <b>Agenda Hari Ini:</b> ' . count($todayItems) . " kegiatan\n"
+                . '🎓 <b>Kuliah Hari Ini:</b> ' . count($classesToday) . " mata kuliah\n"
+                . '📝 <b>Deadline Tugas Aktif:</b> ' . count($activeTasks) . ' tugas';
+
+            if ($classesToday !== []) {
+                $body .= "\n\n🎓 <b>Kuliah Hari Ini:</b>";
+                foreach ($classesToday as $c) {
+                    $body .= "\n• <b>" . htmlspecialchars((string) $c['title']) . '</b> (' . substr((string) $c['start_time'], 0, 5) . ' WIB)';
+                }
+            }
+            if ($activeTasks !== []) {
+                $body .= "\n\n📝 <b>Tugas Terdekat:</b>";
+                foreach (array_slice($activeTasks, 0, 3) as $t) {
+                    $body .= "\n• " . htmlspecialchars((string) $t['title']) . " ({$t['event_date']})";
+                }
+            }
+
+            $briefMsg = \App\Service\ResponseFormatter::card(
+                '☀️ <b>Selamat Pagi, ' . htmlspecialchars((string) ($u['first_name'] ?: 'Teman')) . '!</b>',
+                $body,
+                'Semangat menjalani hari ini!'
+            );
+
+            $sent = false;
+            if (!empty($u['chat_id'])) {
+                $telegram->sendMessage((int) $u['chat_id'], $briefMsg);
+                $sent = true;
+            }
+            if (!empty($u['whatsapp_phone']) && $whatsapp->isConfigured()) {
+                $whatsapp->sendTextMessage((string) $u['whatsapp_phone'], $briefMsg);
+                $sent = true;
+            }
+            if ($sent) {
+                $pdo->prepare('UPDATE users SET last_briefing_date = :d WHERE id = :id')
+                    ->execute(['d' => $today, 'id' => $uid]);
+                $briefingSent++;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('[Cron Briefing Error] ' . $e->getMessage());
+    }
+}
+
 if (PHP_SAPI === 'cli') {
-    echo sprintf("[%s] Reminders sent: %d | Expired contexts purged: %d\n", $nowStr, $sentCount, $purged);
+    echo sprintf("[%s] Reminders sent: %d | Briefings: %d | Expired contexts purged: %d\n", $nowStr, $sentCount, $briefingSent, $purged);
 }

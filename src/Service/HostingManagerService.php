@@ -503,4 +503,113 @@ final class HostingManagerService
         $days = (int) floor(($validTo - time()) / 86400);
         return $days >= 0 ? "{$days} hari ✅" : "Expired ❌";
     }
+
+    /**
+     * Export full MySQL database to .sql and send directly to Owner Telegram chat.
+     */
+    public function sendDatabaseBackup(int $chatId): string
+    {
+        try {
+            $tables = $this->pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN);
+            $now = (new DateTimeImmutable('now', $this->timezone))->format('Y-m-d_H-i-s');
+            $sql = "-- Fernova Bot Database Backup ({$now} WIB)\nSET FOREIGN_KEY_CHECKS=0;\n\n";
+
+            foreach ($tables as $table) {
+                $createRow = $this->pdo->query("SHOW CREATE TABLE `{$table}`")->fetch();
+                $createSql = $createRow['Create Table'] ?? '';
+                if ($createSql !== '') {
+                    $sql .= "DROP TABLE IF EXISTS `{$table}`;\n{$createSql};\n\n";
+                }
+
+                $rows = $this->pdo->query("SELECT * FROM `{$table}`")->fetchAll();
+                foreach ($rows as $row) {
+                    $cols = array_map(static fn(string $c): string => "`{$c}`", array_keys($row));
+                    $vals = array_map(
+                        fn($v): string => $v === null ? 'NULL' : $this->pdo->quote((string) $v),
+                        array_values($row)
+                    );
+                    $sql .= "INSERT INTO `{$table}` (" . implode(', ', $cols) . ') VALUES (' . implode(', ', $vals) . ");\n";
+                }
+                $sql .= "\n";
+            }
+            $sql .= "SET FOREIGN_KEY_CHECKS=1;\n";
+
+            $tmpFile = sys_get_temp_dir() . "/backup_botcalendar_{$now}.sql";
+            file_put_contents($tmpFile, $sql);
+            $this->telegram->sendDocument(
+                $chatId,
+                $tmpFile,
+                "📦 <b>Backup Database MySQL</b>\n🕒 {$now} WIB\n📋 Tabel: " . count($tables)
+            );
+            @unlink($tmpFile);
+
+            return "📦 <b>Backup Database Berhasil Dikirim!</b>\nFile <code>backup_botcalendar_{$now}.sql</code> sudah dikirim ke chat Anda.";
+        } catch (Throwable $e) {
+            return '⚠️ Gagal membuat backup database: ' . htmlspecialchars($e->getMessage());
+        }
+    }
+
+    /**
+     * Check all monitored sites and alert Owner via Telegram if any site is DOWN or SSL < 7 days.
+     */
+    public function runAlertMonitor(): int
+    {
+        if ($this->adminTelegramId <= 0) {
+            return 0;
+        }
+
+        try {
+            $sites = $this->pdo->query('SELECT * FROM monitored_sites WHERE is_active = 1')->fetchAll();
+        } catch (Throwable) {
+            return 0;
+        }
+
+        $alerts = 0;
+        $now = new DateTimeImmutable('now', $this->timezone);
+
+        foreach ($sites as $site) {
+            $url = (string) $site['url'];
+            $label = htmlspecialchars((string) $site['label']);
+
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_FOLLOWLOCATION => true,
+                CURLOPT_TIMEOUT => 6,
+                CURLOPT_CONNECTTIMEOUT => 4,
+            ]);
+            curl_exec($ch);
+            $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $err = curl_error($ch);
+            curl_close($ch);
+
+            $sslStatus = $this->checkSslDaysRemaining($url);
+            $sslLow = str_contains($sslStatus, 'Expired') || str_contains($sslStatus, 'No SSL')
+                || (preg_match('/^(\d+)\s+hari/', $sslStatus, $sm) && (int) $sm[1] < 7);
+
+            $isDown = ($code === 0 || $code >= 400);
+            $this->pdo->prepare('UPDATE monitored_sites SET last_status = :st WHERE id = :id')
+                ->execute(['st' => $code, 'id' => $site['id']]);
+
+            if ($isDown || $sslLow) {
+                $lastAlert = !empty($site['last_alert_at']) ? new DateTimeImmutable((string) $site['last_alert_at'], $this->timezone) : null;
+                if ($lastAlert === null || $lastAlert->modify('+3 hours') <= $now) {
+                    $reason = $isDown ? ('HTTP ' . $code . ($err ? " ({$err})" : '')) : "SSL: {$sslStatus}";
+                    $msg = ResponseFormatter::card(
+                        '🚨 <b>Alert Website / SSL!</b>',
+                        "🔴 <b>{$label}</b>\n🔗 {$url}\n⚠️ Masalah: <code>" . htmlspecialchars($reason) . '</code>'
+                    );
+                    try {
+                        $this->telegram->sendMessage($this->adminTelegramId, $msg);
+                        $this->pdo->prepare('UPDATE monitored_sites SET last_alert_at = :at WHERE id = :id')
+                            ->execute(['at' => $now->format('Y-m-d H:i:s'), 'id' => $site['id']]);
+                        $alerts++;
+                    } catch (Throwable) {
+                    }
+                }
+            }
+        }
+
+        return $alerts;
+    }
 }

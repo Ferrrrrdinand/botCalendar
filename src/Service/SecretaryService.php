@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace App\Service;
 
 use App\NLP\ClassScheduleImageParser;
+use App\NLP\FinanceParser;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
 use App\Repository\NoteRepository;
 use App\Repository\ReminderRepository;
 use App\Repository\ScheduleRepository;
+use App\Repository\TransactionRepository;
 use App\Repository\UserRepository;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -26,6 +28,8 @@ final class SecretaryService
     private ClassScheduleImageParser $imageParser;
     private ?HostingManagerService $hostingManager;
     private ?NoteRepository $noteRepo;
+    private ?TransactionRepository $transactionRepo;
+    private ?IcsSyncService $icsSync;
     /** @var array<string, mixed>|null */
     private ?array $lastReplyMarkup = null;
 
@@ -43,13 +47,17 @@ final class SecretaryService
         ?OcrService $ocr = null,
         ?ClassScheduleImageParser $imageParser = null,
         ?HostingManagerService $hostingManager = null,
-        ?NoteRepository $noteRepo = null
+        ?NoteRepository $noteRepo = null,
+        ?TransactionRepository $transactionRepo = null,
+        ?IcsSyncService $icsSync = null
     ) {
         $this->timezone = new DateTimeZone($timezone);
         $this->ocr = $ocr ?? new OcrService();
         $this->imageParser = $imageParser ?? new ClassScheduleImageParser($timezone);
         $this->hostingManager = $hostingManager;
         $this->noteRepo = $noteRepo;
+        $this->transactionRepo = $transactionRepo;
+        $this->icsSync = $icsSync;
     }
 
     /**
@@ -200,7 +208,7 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒💰]/u', trim($text)) === 1;
 
         if (str_contains(mb_strtolower($text), 'scan kuliah')) {
             $this->contextManager->clear($userId, $chatId);
@@ -275,12 +283,15 @@ final class SecretaryService
 
         $isOwner = $this->isOwner($user);
 
+        $groupChatId = ($chatId < 0) ? $chatId : null;
+        $user['active_group_chat_id'] = $groupChatId;
+
         return match ($intent) {
             IntentDetector::CREATE_SCHEDULE,
             IntentDetector::SET_REMINDER => $this->handleCreateSchedule($user, $entities, $intent === IntentDetector::SET_REMINDER),
-            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini', $googleConnected, $now),
-            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok', $googleConnected, $now),
-            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now, $googleConnected),
+            IntentDetector::CHECK_TODAY => $this->handleListByDate($userId, $now->format('Y-m-d'), 'Hari Ini', $googleConnected, $now, $groupChatId),
+            IntentDetector::CHECK_TOMORROW => $this->handleListByDate($userId, $now->modify('+1 day')->format('Y-m-d'), 'Besok', $googleConnected, $now, $groupChatId),
+            IntentDetector::CHECK_WEEK => $this->handleCheckWeek($userId, $entities, $now, $googleConnected, $groupChatId),
             IntentDetector::READ_SCHEDULE => $this->handleReadSchedule($userId, $entities, $now, $googleConnected),
             IntentDetector::SEARCH_SCHEDULE => $this->handleSearchSchedule($userId, $entities, $now, $googleConnected),
             IntentDetector::UPDATE_SCHEDULE => $this->handleUpdateSchedule($user, $entities),
@@ -292,6 +303,8 @@ final class SecretaryService
             IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::DAILY_SUMMARY => $this->handleDailySummary($user, $now),
             IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
+            IntentDetector::FINANCE => $this->handleFinance($userId, $rawText, $now),
+            IntentDetector::SYNC_ILMU => $this->handleSyncIlmu($user, $rawText, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText, $isOwner),
@@ -316,8 +329,14 @@ final class SecretaryService
         $userId = (int) $user['id'];
         $title = (string) $entities['title'];
         $category = (string) ($entities['category'] ?? 'schedule');
-        $isRecurring = !empty($entities['is_recurring']);
-        $recurrenceCount = $isRecurring ? ($category === 'class' ? 16 : 8) : 1;
+        $recurrenceType = (string) ($entities['recurrence_type'] ?? (!empty($entities['is_recurring']) ? 'weekly' : 'none'));
+        $isRecurring = $recurrenceType !== 'none';
+        $recurrenceCount = match ($recurrenceType) {
+            'daily' => 14,
+            'monthly' => 6,
+            'weekly' => $category === 'class' ? 16 : 8,
+            default => 1,
+        };
 
         $date = (string) $entities['event_date'];
         $startTime = (string) ($entities['start_time'] ?: ($category === 'task' ? '23:59:00' : '09:00:00'));
@@ -342,6 +361,7 @@ final class SecretaryService
 
         $baseSchedule = [
             'user_id' => $userId,
+            'group_chat_id' => $user['active_group_chat_id'] ?? null,
             'title' => $title,
             'category' => $category,
             'description' => $entities['description'] ?? null,
@@ -352,6 +372,7 @@ final class SecretaryService
             'duration_minutes' => $duration,
             'reminder_minutes' => $reminderMinutes,
             'is_recurring' => $isRecurring ? 1 : 0,
+            'recurrence_type' => $recurrenceType,
             'recurrence_count' => $recurrenceCount,
             'sync_status' => !empty($user['google_connected']) ? 'pending_sync' : 'local_only',
             'status' => 'active',
@@ -377,8 +398,13 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
         $customMinutes = isset($entities['reminder_minutes']) ? (int) $entities['reminder_minutes'] : ($isReminderOnly ? 0 : null);
         $baseDate = new DateTimeImmutable($date, $this->timezone);
+        $stepUnit = match ($recurrenceType) {
+            'daily' => 'days',
+            'monthly' => 'months',
+            default => 'weeks',
+        };
         for ($i = 0; $i < $recurrenceCount; $i++) {
-            $occDate = $baseDate->modify("+{$i} weeks")->format('Y-m-d');
+            $occDate = $baseDate->modify("+{$i} {$stepUnit}")->format('Y-m-d');
             $row = $baseSchedule;
             $row['event_date'] = $occDate;
             if ($i > 0) {
@@ -401,7 +427,12 @@ final class SecretaryService
         $remLine = $customMinutes !== null && $customMinutes > 0
             ? "\n⏰ Pengingat: H-1 hari, H-5 jam &amp; {$customMinutes} menit sebelumnya"
             : "\n⏰ Pengingat: H-1 hari &amp; H-5 jam sebelumnya";
-        $recLine = $isRecurring ? "\n🔁 Berulang: setiap minggu ({$recurrenceCount}x pertemuan)" : '';
+        $recLine = match ($recurrenceType) {
+            'daily' => "\n🔁 Berulang: setiap hari ({$recurrenceCount} hari ke depan)",
+            'monthly' => "\n🔁 Berulang: setiap bulan ({$recurrenceCount} bulan ke depan)",
+            'weekly' => "\n🔁 Berulang: setiap minggu ({$recurrenceCount}x pertemuan)",
+            default => '',
+        };
 
         $conflictWarning = '';
         if ($conflicts !== []) {
@@ -443,13 +474,14 @@ final class SecretaryService
         string $date,
         string $label,
         bool $googleConnected = false,
-        ?DateTimeImmutable $now = null
+        ?DateTimeImmutable $now = null,
+        ?int $groupChatId = null
     ): string {
         if ($googleConnected) {
             $this->pullFromGoogle($userId, $date, $date, $now ?? new DateTimeImmutable('now', $this->timezone));
         }
 
-        $items = $this->scheduleRepo->findByDate($userId, $date);
+        $items = $this->scheduleRepo->findByDate($userId, $date, $groupChatId);
         $dateFormatted = $this->formatDateIndonesian($date);
 
         if ($items === []) {
@@ -464,7 +496,7 @@ final class SecretaryService
     /**
      * @param array<string, mixed> $entities
      */
-    private function handleCheckWeek(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false): string
+    private function handleCheckWeek(int $userId, array $entities, DateTimeImmutable $now, bool $googleConnected = false, ?int $groupChatId = null): string
     {
         $start = $entities['event_date'] ?? $now->modify('monday this week')->format('Y-m-d');
         $end = $entities['end_date'] ?? $now->modify('sunday this week')->format('Y-m-d');
@@ -473,7 +505,7 @@ final class SecretaryService
             $this->pullFromGoogle($userId, $start, $end, $now);
         }
 
-        $items = $this->scheduleRepo->findByDateRange($userId, $start, $end);
+        $items = $this->scheduleRepo->findByDateRange($userId, $start, $end, $groupChatId);
         $rangeLabel = $this->formatDateIndonesian($start) . ' – ' . $this->formatDateIndonesian($end);
 
         if ($items === []) {
@@ -827,6 +859,7 @@ final class SecretaryService
             '/server_logs' => $this->hostingManager->getErrorLogs(),
             '/server_cron' => $this->hostingManager->runCronNow(),
             '/server_clean' => $this->hostingManager->cleanupDatabase(),
+            '/server_backup' => $this->hostingManager->sendDatabaseBackup((int) ($user['chat_id'] ?: $tgId)),
             '/server_users' => $this->hostingManager->listUsers(),
             default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server &amp; multi-hosting pada tombol di bawah ini:</i>",
         };
@@ -979,6 +1012,143 @@ final class SecretaryService
             '📒 <b>Daftar Catatan Pribadi</b>',
             implode("\n\n", $lines),
             'Tambah catatan baru: ketik "Catatan: isi catatan Anda"'
+        );
+    }
+
+    private function handleFinance(int $userId, string $rawText, DateTimeImmutable $now): string
+    {
+        if ($this->transactionRepo === null) {
+            return '⚠️ Fitur keuangan belum aktif.';
+        }
+
+        $trimmed = trim($rawText);
+        if (mb_strtolower($trimmed) === '/deltrans') {
+            $deleted = $this->transactionRepo->deleteLast($userId);
+            $this->lastReplyMarkup = TelegramKeyboard::financeInlineKeyboard();
+            return ResponseFormatter::card(
+                $deleted ? '🗑️ <b>Transaksi Terakhir Dihapus!</b>' : '⚠️ <b>Tidak Ada Transaksi</b>',
+                $deleted ? 'Catatan transaksi terakhir berhasil dihapus.' : 'Belum ada transaksi untuk dihapus.'
+            );
+        }
+
+        $parsed = (new FinanceParser())->parse($trimmed);
+        if ($parsed !== null) {
+            $today = $now->format('Y-m-d');
+            $this->transactionRepo->create($userId, $parsed['type'], $parsed['amount'], $parsed['description'], $today);
+            $monthSum = $this->transactionRepo->getSummaryByDateRange(
+                $userId,
+                $now->format('Y-m-01'),
+                $now->format('Y-m-t')
+            );
+            $this->lastReplyMarkup = TelegramKeyboard::financeInlineKeyboard();
+            $icon = $parsed['type'] === 'income' ? '💵 Pemasukan' : '💸 Pengeluaran';
+            $rp = 'Rp ' . number_format($parsed['amount'], 0, ',', '.');
+            $saldo = 'Rp ' . number_format($monthSum['balance'], 0, ',', '.');
+
+            return ResponseFormatter::card(
+                '💰 <b>Transaksi Dicatat!</b>',
+                "{$icon}: <b>{$rp}</b>\n📝 Keterangan: " . htmlspecialchars($parsed['description'])
+                . "\n\n📊 Saldo Bulan Ini: <b>{$saldo}</b>"
+            );
+        }
+
+        $today = $now->format('Y-m-d');
+        $todaySum = $this->transactionRepo->getSummaryByDateRange($userId, $today, $today);
+        $monthSum = $this->transactionRepo->getSummaryByDateRange($userId, $now->format('Y-m-01'), $now->format('Y-m-t'));
+        $recent = $this->transactionRepo->findRecent($userId, 5);
+
+        $fmt = static fn(int $n): string => 'Rp ' . number_format($n, 0, ',', '.');
+        $body = "📅 <b>Hari Ini:</b>\n"
+            . '• Masuk: <b>' . $fmt($todaySum['income']) . '</b> | Keluar: <b>' . $fmt($todaySum['expense']) . "</b>\n\n"
+            . "📆 <b>Bulan Ini:</b>\n"
+            . '• Pemasukan: <b>' . $fmt($monthSum['income']) . "</b>\n"
+            . '• Pengeluaran: <b>' . $fmt($monthSum['expense']) . "</b>\n"
+            . '• Saldo Bersih: <b>' . $fmt($monthSum['balance']) . '</b>';
+
+        if ($recent !== []) {
+            $body .= "\n\n🧾 <b>5 Transaksi Terakhir:</b>";
+            foreach ($recent as $t) {
+                $sign = $t['type'] === 'income' ? '➕' : '➖';
+                $body .= "\n{$sign} " . $fmt((int) $t['amount']) . ' — ' . htmlspecialchars((string) $t['description']);
+            }
+        }
+
+        $this->lastReplyMarkup = TelegramKeyboard::financeInlineKeyboard();
+        return ResponseFormatter::card(
+            '💰 <b>Catatan Keuangan Pribadi</b>',
+            $body,
+            'Cara catat cepat: "Keluar 25rb makan siang" atau "Masuk 500rb proyek"'
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function handleSyncIlmu(array $user, string $rawText, DateTimeImmutable $now): string
+    {
+        if ($this->icsSync === null) {
+            return '⚠️ Layanan sync ILMU2 belum aktif.';
+        }
+
+        $userId = (int) $user['id'];
+        $icsUrl = (string) ($user['ilmu_ics_url'] ?? '');
+
+        if (preg_match('/https?:\/\/\S+/i', $rawText, $m)) {
+            $icsUrl = trim($m[0]);
+            $this->userRepo->setIlmuIcsUrl($userId, $icsUrl);
+        }
+
+        if ($icsUrl === '') {
+            $this->lastReplyMarkup = TelegramKeyboard::classesInlineKeyboard();
+            return ResponseFormatter::card(
+                '🎓 <b>Hubungkan ILMU2 UPN Jatim</b>',
+                "1. Login ke <code>ilmu2.upnjatim.ac.id</code>\n"
+                . "2. Buka <b>Calendar → Export calendar → Get calendar URL</b>\n"
+                . "3. Kirim ke sini dengan format:\n<code>/ilmu https://ilmu2.upnjatim.ac.id/calendar/export_execute.php?...</code>",
+                'Setelah tersambung, semua deadline tugas/kuis ILMU2 otomatis masuk ke 📝 Tugas & Google Calendar!'
+            );
+        }
+
+        try {
+            $events = $this->icsSync->fetchEvents($icsUrl);
+        } catch (Throwable $e) {
+            return '⚠️ ' . htmlspecialchars($e->getMessage());
+        }
+
+        $imported = 0;
+        $today = $now->format('Y-m-d');
+        foreach ($events as $ev) {
+            if ($ev['event_date'] < $today) {
+                continue;
+            }
+            if ($this->scheduleRepo->findByIlmuUid($userId, $ev['uid']) !== null) {
+                continue;
+            }
+
+            $res = $this->handleCreateSchedule($user, [
+                'title' => $ev['title'],
+                'category' => 'task',
+                'is_recurring' => false,
+                'event_date' => $ev['event_date'],
+                'start_time' => $ev['start_time'],
+                'end_time' => $ev['end_time'],
+                'duration_minutes' => 15,
+                'location' => 'ILMU2 UPN Jatim',
+                'description' => trim(($ev['description'] ?? '') . "\n[ILMU:" . $ev['uid'] . ']'),
+            ], false);
+            if ($res !== '') {
+                $imported++;
+            }
+        }
+
+        $this->lastReplyMarkup = TelegramKeyboard::tasksInlineKeyboard(
+            $this->scheduleRepo->findByCategory($userId, 'task', $today, 10)
+        );
+        return ResponseFormatter::card(
+            '🎓 <b>Sinkronisasi ILMU2 Selesai!</b>',
+            '• Event kalender terbaca: <b>' . count($events) . "</b>\n"
+            . "• Tugas/deadline baru diimpor: <b>{$imported}</b>\n"
+            . '• Pengingat: otomatis diset <b>H-1 hari &amp; H-5 jam</b>'
         );
     }
 

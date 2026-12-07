@@ -141,8 +141,12 @@ final class GoogleCalendarService
 
         $googleEventId = $schedule['google_event_id'] ?? null;
         if (!empty($schedule['is_recurring']) && empty($googleEventId)) {
+            $freq = strtoupper((string) ($schedule['recurrence_type'] ?? 'weekly'));
+            if (!in_array($freq, ['DAILY', 'WEEKLY', 'MONTHLY'], true)) {
+                $freq = 'WEEKLY';
+            }
             $count = max(2, (int) ($schedule['recurrence_count'] ?? 16));
-            $body['recurrence'] = ["RRULE:FREQ=WEEKLY;COUNT={$count}"];
+            $body['recurrence'] = ["RRULE:FREQ={$freq};COUNT={$count}"];
         }
 
         if (!empty($googleEventId)) {

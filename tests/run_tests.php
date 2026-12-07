@@ -6,6 +6,8 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use App\NLP\ClassScheduleImageParser;
 use App\NLP\DateParser;
+use App\NLP\FinanceParser;
+use App\Service\IcsSyncService;
 use App\Service\ResponseFormatter;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
@@ -199,6 +201,33 @@ assertSameValue(IntentDetector::DAILY_SUMMARY, $nlp->analyze('📊 Ringkasan', $
 assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('📒 Catatan', $ref)['intent'], 'Button: Catatan');
 assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('Catatan: bawa laptop besok', $ref)['intent'], 'Note prefix');
 assertSameValue('█████░░░░░ 50%', ResponseFormatter::progressBar(1, 2), 'Progress bar 50%');
+
+// 13. FinanceParser, IcsSyncService & Daily/Monthly Recurrence
+$fin = new FinanceParser();
+$exp = $fin->parse('Keluar 25rb makan siang');
+assertSameValue('expense', $exp['type'] ?? null, 'Finance expense type');
+assertSameValue(25000, $exp['amount'] ?? null, 'Finance 25rb -> 25000');
+assertSameValue('Makan siang', $exp['description'] ?? null, 'Finance description');
+
+$inc = $fin->parse('Masuk 1.5jt proyek web');
+assertSameValue('income', $inc['type'] ?? null, 'Finance income type');
+assertSameValue(1500000, $inc['amount'] ?? null, 'Finance 1.5jt -> 1500000');
+
+assertSameValue(IntentDetector::FINANCE, $nlp->analyze('Keluar 25rb makan siang', $ref)['intent'], 'Intent: FINANCE natural');
+assertSameValue(IntentDetector::SYNC_ILMU, $nlp->analyze('/ilmu_sync', $ref)['intent'], 'Intent: SYNC_ILMU');
+
+$ics = new IcsSyncService('Asia/Jakarta');
+$icsSample = "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:ilmu-123\r\nSUMMARY:Tugas 1 Statkom\r\nDTSTART:20261210T165900Z\r\nDTEND:20261210T165900Z\r\nEND:VEVENT\r\nEND:VCALENDAR";
+$icsEvents = $ics->parseIcs($icsSample);
+assertSameValue(1, count($icsEvents), 'ICS parser count');
+assertSameValue('Tugas 1 Statkom', $icsEvents[0]['title'], 'ICS parser title');
+assertSameValue('2026-12-10', $icsEvents[0]['event_date'], 'ICS UTC->WIB date');
+assertSameValue('23:59:00', $icsEvents[0]['start_time'], 'ICS UTC->WIB time');
+
+$daily = $nlp->analyze('Setiap hari minum vitamin jam 08:00', $ref);
+assertSameValue('daily', $daily['entities']['recurrence_type'], 'Daily recurrence');
+$monthly = $nlp->analyze('Setiap tanggal 1 bayar kos jam 09:00', $ref);
+assertSameValue('monthly', $monthly['entities']['recurrence_type'], 'Monthly recurrence');
 
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

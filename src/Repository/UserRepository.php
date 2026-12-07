@@ -66,6 +66,18 @@ final class UserRepository
         $stmt->execute(['connected' => $connected ? 1 : 0, 'id' => $userId]);
     }
 
+    public function setIlmuIcsUrl(int $userId, ?string $url): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE users SET ilmu_ics_url = :url WHERE id = :id');
+        $stmt->execute(['url' => $url, 'id' => $userId]);
+    }
+
+    public function setMorningBriefing(int $userId, bool $enabled): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE users SET morning_briefing = :b WHERE id = :id');
+        $stmt->execute(['b' => $enabled ? 1 : 0, 'id' => $userId]);
+    }
+
     /**
      * @return ?array<string, mixed>
      */

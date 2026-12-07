@@ -44,6 +44,7 @@ final class TelegramKeyboard
                 [
                     ['text' => '📊 Ringkasan'],
                     ['text' => '📒 Catatan'],
+                    ['text' => '💰 Keuangan'],
                 ],
                 $lastRow,
             ],
@@ -86,6 +87,7 @@ final class TelegramKeyboard
                 [
                     ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
                     ['text' => '📒 Catatan', 'callback_data' => '/notes'],
+                    ['text' => '💰 Keuangan', 'callback_data' => '/keuangan'],
                 ],
                 $lastRow,
             ],
@@ -117,9 +119,13 @@ final class TelegramKeyboard
                 [
                     ['text' => '⚡ Jalankan Cron', 'callback_data' => '/server_cron'],
                     ['text' => '🧹 Bersihkan DB', 'callback_data' => '/server_clean'],
+                ],
+                [
+                    ['text' => '📦 Backup DB', 'callback_data' => '/server_backup'],
                     ['text' => '👥 Daftar User', 'callback_data' => '/server_users'],
                 ],
                 [
+                    ['text' => '🎓 Sync ILMU2', 'callback_data' => '/ilmu_sync'],
                     ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
@@ -141,6 +147,7 @@ final class TelegramKeyboard
                     ['text' => '🗓️ Semua Kuliah', 'callback_data' => '/kuliah_all'],
                 ],
                 [
+                    ['text' => '🎓 Sync ILMU2', 'callback_data' => '/ilmu_sync'],
                     ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
                 ],
             ],
@@ -334,6 +341,24 @@ final class TelegramKeyboard
             ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
         ];
         return ['inline_keyboard' => $rows];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function financeInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🗑️ Hapus Transaksi Terakhir', 'callback_data' => '/deltrans'],
+                ],
+                [
+                    ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
     }
 
     private static function fitCallback(string $prefix, string $title): string

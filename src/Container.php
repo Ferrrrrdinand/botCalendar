@@ -13,10 +13,12 @@ use App\Repository\GoogleTokenRepository;
 use App\Repository\NoteRepository;
 use App\Repository\ReminderRepository;
 use App\Repository\ScheduleRepository;
+use App\Repository\TransactionRepository;
 use App\Repository\UserRepository;
 use App\Service\ContextManager;
 use App\Service\GoogleCalendarService;
 use App\Service\HostingManagerService;
+use App\Service\IcsSyncService;
 use App\Service\OcrService;
 use App\Service\SecretaryService;
 use App\Service\TelegramClient;
@@ -109,7 +111,9 @@ final class Container
             new OcrService((string) ($this->config['ocr']['ocr_space_api_key'] ?? 'helloworld')),
             new ClassScheduleImageParser($tz),
             $hostingManager,
-            new NoteRepository($pdo)
+            new NoteRepository($pdo),
+            new TransactionRepository($pdo),
+            new IcsSyncService($tz)
         );
     }
 }
