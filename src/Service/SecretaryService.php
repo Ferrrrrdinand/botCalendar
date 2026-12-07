@@ -357,6 +357,8 @@ final class SecretaryService
             }
         }
 
+        $now = new DateTimeImmutable('now', $this->timezone);
+        $customMinutes = isset($entities['reminder_minutes']) ? (int) $entities['reminder_minutes'] : ($isReminderOnly ? 0 : null);
         $baseDate = new DateTimeImmutable($date, $this->timezone);
         for ($i = 0; $i < $recurrenceCount; $i++) {
             $occDate = $baseDate->modify("+{$i} weeks")->format('Y-m-d');
@@ -370,17 +372,18 @@ final class SecretaryService
             $scheduleId = $this->scheduleRepo->create($row);
 
             $eventStart = new DateTimeImmutable("{$occDate} {$startTime}", $this->timezone);
-            $remindAt = $eventStart->modify("-{$reminderMinutes} minutes")->format('Y-m-d H:i:s');
-            $this->reminderRepo->create($scheduleId, $userId, $remindAt);
+            foreach ($this->buildReminderTimes($eventStart, $customMinutes, $now) as $remindAt) {
+                $this->reminderRepo->create($scheduleId, $userId, $remindAt);
+            }
         }
 
         $dateLabel = $this->formatDateIndonesian($date);
         $timeRange = substr($startTime, 0, 5) . ' - ' . substr($endTime, 0, 5) . ' WIB';
         $locLine = !empty($entities['location']) ? "\n📍 Lokasi: " . htmlspecialchars((string) $entities['location']) : '';
         $descLine = !empty($entities['description']) ? "\n📝 Catatan: " . htmlspecialchars((string) $entities['description']) : '';
-        $remLine = $reminderMinutes > 0
-            ? "\n⏰ Pengingat: {$reminderMinutes} menit sebelumnya"
-            : "\n⏰ Pengingat: tepat waktu";
+        $remLine = $customMinutes !== null && $customMinutes > 0
+            ? "\n⏰ Pengingat: H-1 hari, H-5 jam &amp; {$customMinutes} menit sebelumnya"
+            : "\n⏰ Pengingat: H-1 hari &amp; H-5 jam sebelumnya";
         $recLine = $isRecurring ? "\n🔁 Berulang: setiap minggu ({$recurrenceCount}x pertemuan)" : '';
 
         $conflictWarning = '';
@@ -567,9 +570,14 @@ final class SecretaryService
         $updated = $this->scheduleRepo->findById((int) $target['id'], $userId);
 
         if ($updated !== null) {
-            $remMin = (int) ($entities['reminder_minutes'] ?? $updated['reminder_minutes']);
+            $now = new DateTimeImmutable('now', $this->timezone);
+            $customMin = isset($entities['reminder_minutes']) ? (int) $entities['reminder_minutes'] : null;
             $eventStart = new DateTimeImmutable("{$updated['event_date']} {$updated['start_time']}", $this->timezone);
-            $this->reminderRepo->replaceForSchedule((int) $updated['id'], $userId, $eventStart->modify("-{$remMin} minutes")->format('Y-m-d H:i:s'));
+            $this->reminderRepo->replaceMultipleForSchedule(
+                (int) $updated['id'],
+                $userId,
+                $this->buildReminderTimes($eventStart, $customMin, $now)
+            );
 
             if (!empty($user['google_connected'])) {
                 try {
@@ -1016,15 +1024,50 @@ final class SecretaryService
             ]);
 
             $eventStart = new DateTimeImmutable("{$ev['event_date']} {$ev['start_time']}", $this->timezone);
-            $remindAt = $eventStart->modify("-{$this->defaultReminderMinutes} minutes");
-            if ($remindAt > $now) {
-                $this->reminderRepo->create($scheduleId, $userId, $remindAt->format('Y-m-d H:i:s'));
+            foreach ($this->buildReminderTimes($eventStart, null, $now) as $remindAt) {
+                $this->reminderRepo->create($scheduleId, $userId, $remindAt);
             }
 
             $imported++;
         }
 
         return $imported;
+    }
+
+    /**
+     * Build reminder timestamps: always H-1 day (24h) and H-5 hours before event start,
+     * plus optional custom reminder minutes if specified.
+     *
+     * @return list<string>
+     */
+    private function buildReminderTimes(DateTimeImmutable $eventStart, ?int $customMinutes, DateTimeImmutable $now): array
+    {
+        $times = [];
+
+        $h1 = $eventStart->modify('-1 day');
+        if ($h1 > $now) {
+            $times[] = $h1->format('Y-m-d H:i:s');
+        }
+
+        $h5 = $eventStart->modify('-5 hours');
+        if ($h5 > $now) {
+            $times[] = $h5->format('Y-m-d H:i:s');
+        }
+
+        if ($customMinutes !== null) {
+            $custom = $eventStart->modify("-{$customMinutes} minutes");
+            if ($custom >= $now) {
+                $times[] = $custom->format('Y-m-d H:i:s');
+            }
+        }
+
+        // If event is less than 5 hours away and no reminder was scheduled yet, remind 15m before (or now)
+        if ($times === [] && $eventStart > $now) {
+            $fallback = $eventStart->modify('-15 minutes');
+            $times[] = ($fallback > $now ? $fallback : $now)->format('Y-m-d H:i:s');
+        }
+
+        return array_values(array_unique($times));
     }
 
     /**

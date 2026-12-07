@@ -33,6 +33,18 @@ final class ReminderRepository
         $this->create($scheduleId, $userId, $remindAt);
     }
 
+    /**
+     * @param list<string> $remindAtList
+     */
+    public function replaceMultipleForSchedule(int $scheduleId, int $userId, array $remindAtList): void
+    {
+        $del = $this->pdo->prepare('DELETE FROM reminders WHERE schedule_id = :schedule_id AND is_sent = 0');
+        $del->execute(['schedule_id' => $scheduleId]);
+        foreach (array_unique($remindAtList) as $remindAt) {
+            $this->create($scheduleId, $userId, $remindAt);
+        }
+    }
+
     public function deleteForSchedule(int $scheduleId): void
     {
         $del = $this->pdo->prepare('DELETE FROM reminders WHERE schedule_id = :schedule_id');

@@ -32,7 +32,17 @@ foreach ($dueReminders as $rem) {
     $loc = !empty($rem['location']) ? "\n📍 Lokasi: " . htmlspecialchars((string) $rem['location']) : '';
     $desc = !empty($rem['description']) ? "\n📝 Catatan: " . htmlspecialchars((string) $rem['description']) : '';
 
-    $message = "⏰ <b>Pengingat Jadwal!</b>\n\n"
+    $eventDt = new DateTimeImmutable($rem['event_date'] . ' ' . $rem['start_time'], $tz);
+    $hoursLeft = max(0, (int) round(($eventDt->getTimestamp() - $now->getTimestamp()) / 3600));
+    $badge = match (true) {
+        $hoursLeft >= 20 => 'H-1 Hari (24 jam lagi)',
+        $hoursLeft >= 4 => 'H-5 Jam',
+        $hoursLeft >= 1 => "{$hoursLeft} jam lagi",
+        default => 'Sebentar lagi',
+    };
+
+    $message = "⏰ <b>Pengingat Jadwal ({$badge})!</b>\n"
+        . "━━━━━━━━━━━━━━━━━━━━━━\n"
         . '📌 <b>' . htmlspecialchars((string) $rem['title']) . "</b>\n"
         . '📅 Tanggal: ' . $rem['event_date'] . "\n"
         . '🕒 Jam: ' . substr((string) $rem['start_time'], 0, 5)
