@@ -252,6 +252,27 @@ final class ScheduleRepository
     /**
      * @return list<array<string, mixed>>
      */
+    public function findByCategoryAndDate(int $userId, string $category, string $date): array
+    {
+        $stmt = $this->pdo->prepare(
+            "SELECT * FROM schedules
+             WHERE user_id = :user_id
+               AND category = :category
+               AND event_date = :event_date
+               AND status = 'active'
+             ORDER BY start_time ASC"
+        );
+        $stmt->execute([
+            'user_id' => $userId,
+            'category' => $category,
+            'event_date' => $date,
+        ]);
+        return $stmt->fetchAll();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
     public function findPendingSync(int $userId): array
     {
         $stmt = $this->pdo->prepare(

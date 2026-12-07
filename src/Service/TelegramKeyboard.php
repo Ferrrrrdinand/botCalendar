@@ -107,6 +107,28 @@ final class TelegramKeyboard
     }
 
     /**
+     * Inline buttons for Class Schedule view (Today / Tomorrow / All / Scan KRS).
+     *
+     * @return array<string, mixed>
+     */
+    public static function classesInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🎓 Hari Ini', 'callback_data' => '/kuliah_today'],
+                    ['text' => '📆 Besok', 'callback_data' => '/kuliah'],
+                    ['text' => '🗓️ Semua Kuliah', 'callback_data' => '/kuliah_all'],
+                ],
+                [
+                    ['text' => '📷 Scan Foto KRS', 'callback_data' => '📷 Scan Kuliah'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
+    }
+
+    /**
      * Inline navigation + quick-delete buttons for schedule lists.
      *
      * @param list<array<string, mixed>> $items

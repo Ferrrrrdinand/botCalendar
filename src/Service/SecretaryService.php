@@ -266,7 +266,7 @@ final class SecretaryService
             IntentDetector::CHECK_CONFLICT => $this->handleCheckConflict($userId, $entities, $now, $googleConnected),
             IntentDetector::CHECK_TASKS => $this->handleCheckTasks($userId, $now),
             IntentDetector::COMPLETE_TASK => $this->handleCompleteTask($user, $entities),
-            IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now),
+            IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now, $rawText),
             IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
@@ -707,16 +707,39 @@ final class SecretaryService
         return '🎉 Keren! Tugas <b>' . htmlspecialchars((string) $target['title']) . '</b> ditandai <b>selesai</b> dan pengingatnya dinonaktifkan.';
     }
 
-    private function handleCheckClasses(int $userId, DateTimeImmutable $now): string
+    private function handleCheckClasses(int $userId, DateTimeImmutable $now, string $rawText = ''): string
     {
-        $items = $this->scheduleRepo->findByCategory($userId, 'class', $now->format('Y-m-d'), 20);
-        if ($items === []) {
-            $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard([]);
-            return "🎓 <b>Jadwal Kuliah Mendatang</b>\n\nBelum ada jadwal kuliah tercatat.\n<i>Contoh: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
+        $this->lastReplyMarkup = TelegramKeyboard::classesInlineKeyboard();
+        $cmd = mb_strtolower(trim($rawText));
+
+        if ($cmd === '/kuliah_all') {
+            $items = $this->scheduleRepo->findByCategory($userId, 'class', $now->format('Y-m-d'), 20);
+            if ($items === []) {
+                return "🎓 <b>Jadwal Kuliah Mendatang</b>\n\nBelum ada jadwal kuliah tercatat.\n<i>Kirim foto KRS atau ketik: \"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>";
+            }
+            return $this->formatScheduleList('🎓 <b>Semua Jadwal Kuliah Mendatang</b>', $items, true);
         }
 
-        $this->lastReplyMarkup = TelegramKeyboard::scheduleListInlineKeyboard($items);
-        return $this->formatScheduleList('🎓 <b>Jadwal Kuliah Mendatang</b>', $items, true);
+        if ($cmd === '/kuliah_today') {
+            $today = $now->format('Y-m-d');
+            $items = $this->scheduleRepo->findByCategoryAndDate($userId, 'class', $today);
+            $dateLabel = $this->formatDateIndonesian($today);
+            if ($items === []) {
+                return "🎓 <b>Kuliah Hari Ini ({$dateLabel})</b>\n\nTidak ada jadwal kuliah hari ini! 🎉";
+            }
+            return $this->formatScheduleList("🎓 <b>Kuliah Hari Ini ({$dateLabel})</b>", $items, false);
+        }
+
+        // Default when clicking "🎓 Kuliah" or /kuliah: show tomorrow's classes!
+        $tomorrow = $now->modify('+1 day')->format('Y-m-d');
+        $items = $this->scheduleRepo->findByCategoryAndDate($userId, 'class', $tomorrow);
+        $dateLabel = $this->formatDateIndonesian($tomorrow);
+
+        if ($items === []) {
+            return "🎓 <b>Kuliah Besok ({$dateLabel})</b>\n\nTidak ada jadwal kuliah besok! 🎉\n<i>(Klik 🗓️ Semua Kuliah di bawah untuk melihat jadwal hari lain atau kirim foto KRS Anda.)</i>";
+        }
+
+        return $this->formatScheduleList("🎓 <b>Kuliah Besok ({$dateLabel})</b>", $items, false);
     }
 
     /**

@@ -85,7 +85,7 @@ final class IntentDetector
         if (preg_match('/^\/(done|selesai)\b/u', $raw)) {
             return self::COMPLETE_TASK;
         }
-        if (preg_match('/^\/(kuliah|classes)\b/u', $raw) || str_contains($raw, '🎓 kuliah')) {
+        if (preg_match('/^\/(kuliah(_today|_all)?|classes)\b/u', $raw) || str_contains($raw, '🎓 kuliah')) {
             return self::CHECK_CLASSES;
         }
         if (preg_match('/^\/server(_\w+)?\b/u', $raw) || str_contains($raw, '🖥️ server')) {
