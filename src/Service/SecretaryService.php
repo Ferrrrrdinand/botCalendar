@@ -81,11 +81,27 @@ final class SecretaryService
         ?string $firstName = null,
         ?string $lastName = null
     ): array {
-        $replyText = $this->handleTextMessage($telegramUserId, $chatId, $text, $username, $firstName, $lastName);
+        $this->lastReplyMarkup = null;
+        $user = $this->userRepo->findOrCreateByTelegram($telegramUserId, $chatId, $username, $firstName, $lastName);
+        $replyText = $this->processUserMessage($user, $chatId, $text);
+        $isOwner = $this->isOwner($user);
         return [
             'text' => $replyText,
-            'reply_markup' => $this->lastReplyMarkup ?? TelegramKeyboard::mainMenuReplyKeyboard(),
+            'reply_markup' => $this->lastReplyMarkup ?? TelegramKeyboard::mainMenuReplyKeyboard($isOwner),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function isOwner(array $user): bool
+    {
+        $tgId = (int) ($user['telegram_user_id'] ?? 0);
+        $role = (string) ($user['role'] ?? 'user');
+        if ($this->hostingManager !== null) {
+            return $this->hostingManager->isAuthorized($tgId, $role);
+        }
+        return $role === 'owner';
     }
 
     /**
@@ -257,6 +273,8 @@ final class SecretaryService
         $userId = (int) $user['id'];
         $googleConnected = !empty($user['google_connected']);
 
+        $isOwner = $this->isOwner($user);
+
         return match ($intent) {
             IntentDetector::CREATE_SCHEDULE,
             IntentDetector::SET_REMINDER => $this->handleCreateSchedule($user, $entities, $intent === IntentDetector::SET_REMINDER),
@@ -277,17 +295,17 @@ final class SecretaryService
             IntentDetector::START_FOCUS => $this->handleStartFocus($user, $rawText, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
-            default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText),
+            default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText, $isOwner),
         };
     }
 
-    private function buildHelpWithKeyboard(?string $firstName, string $rawText): string
+    private function buildHelpWithKeyboard(?string $firstName, string $rawText, bool $isOwner = false): string
     {
         $trimmed = mb_strtolower(trim($rawText));
         if ($trimmed === '/help' || str_contains($trimmed, 'bantuan') || str_contains($trimmed, 'menu')) {
-            $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
+            $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard($isOwner);
         }
-        return $this->buildHelpMessage($firstName);
+        return $this->buildHelpMessage($firstName, $isOwner);
     }
 
     /**
@@ -792,7 +810,8 @@ final class SecretaryService
         }
 
         $tgId = (int) ($user['telegram_user_id'] ?? 0);
-        if (!$this->hostingManager->isAuthorized($tgId)) {
+        $role = (string) ($user['role'] ?? 'user');
+        if (!$this->hostingManager->isAuthorized($tgId, $role)) {
             return $this->hostingManager->getUnauthorizedMessage($tgId);
         }
 
@@ -809,6 +828,7 @@ final class SecretaryService
             '/server_logs' => $this->hostingManager->getErrorLogs(),
             '/server_cron' => $this->hostingManager->runCronNow(),
             '/server_clean' => $this->hostingManager->cleanupDatabase(),
+            '/server_users' => $this->hostingManager->listUsers(),
             default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server &amp; multi-hosting pada tombol di bawah ini:</i>",
         };
     }
@@ -1134,10 +1154,11 @@ final class SecretaryService
         return "{$dayName}, " . $dt->format('j') . " {$monthName} " . $dt->format('Y');
     }
 
-    private function buildHelpMessage(?string $firstName): string
+    private function buildHelpMessage(?string $firstName, bool $isOwner = false): string
     {
         $greet = $firstName ? 'Halo <b>' . htmlspecialchars($firstName) . '</b>! ' : 'Halo! ';
-        $body = $greet . "Saya <b>Fernova AI Secretary</b> — asisten pribadi Anda untuk jadwal, kuliah, tugas, catatan, fokus, &amp; server.\n\n"
+        $roleTag = $isOwner ? '👑 <b>Role: Owner</b>' : '👤 <b>Role: User</b>';
+        $body = $greet . "Saya <b>Fernova AI Secretary</b> ({$roleTag}).\n\n"
             . "🗣️ <b>Contoh Perintah Alami:</b>\n"
             . "• <i>\"Deadline tugas Statkom besok jam 23:59\"</i>\n"
             . "• <i>\"Setiap hari Senin jam 08:00 kuliah AI di Ruang B201\"</i>\n"

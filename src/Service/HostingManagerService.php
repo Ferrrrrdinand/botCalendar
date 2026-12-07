@@ -29,20 +29,55 @@ final class HostingManagerService
         $this->timezone = new DateTimeZone($timezone);
     }
 
-    public function isAuthorized(int $telegramUserId): bool
+    public function isAuthorized(int $telegramUserId, string $role = 'user'): bool
     {
-        return $this->adminTelegramId > 0 && $telegramUserId === $this->adminTelegramId;
+        return $role === 'owner' || ($this->adminTelegramId > 0 && $telegramUserId === $this->adminTelegramId);
     }
 
     public function getUnauthorizedMessage(int $telegramUserId): string
     {
         if ($this->adminTelegramId <= 0) {
-            return "🔒 <b>Mode Admin Server Belum Dikunci</b>\n\n"
-                . "Untuk keamanan, tambahkan ID Telegram Anda berikut ke file <code>.env</code> di server:\n"
+            return "🔒 <b>Mode Owner Belum Dikunci</b>\n\n"
+                . "Untuk keamanan, tambahkan ID Telegram Owner berikut ke file <code>.env</code> di server:\n"
                 . "<code>TELEGRAM_ADMIN_ID={$telegramUserId}</code>";
         }
 
-        return '⛔ <b>Akses Ditolak.</b> Menu manajemen server hanya dapat diakses oleh Admin.';
+        return '⛔ <b>Akses Ditolak.</b> Menu manajemen server hanya dapat diakses oleh <b>Owner</b>.';
+    }
+
+    public function listUsers(): string
+    {
+        try {
+            $rows = $this->pdo->query(
+                "SELECT u.id, u.telegram_user_id, u.whatsapp_phone, u.username, u.first_name, u.role, u.google_connected,
+                        (SELECT COUNT(*) FROM schedules s WHERE s.user_id = u.id AND s.status = 'active') AS active_schedules
+                 FROM users u
+                 ORDER BY FIELD(u.role, 'owner', 'user'), u.id ASC
+                 LIMIT 30"
+            )->fetchAll();
+        } catch (Throwable $e) {
+            return '⚠️ Gagal membaca daftar user: ' . htmlspecialchars($e->getMessage());
+        }
+
+        if ($rows === []) {
+            return ResponseFormatter::card('👥 <b>Daftar User Bot</b>', 'Belum ada user terdaftar.');
+        }
+
+        $lines = [];
+        foreach ($rows as $r) {
+            $roleBadge = (($r['role'] ?? 'user') === 'owner' || (int) ($r['telegram_user_id'] ?? 0) === $this->adminTelegramId)
+                ? '👑 <b>OWNER</b>'
+                : '👤 <b>USER</b>';
+            $name = htmlspecialchars((string) ($r['first_name'] ?: ($r['username'] ?: 'Pengguna')));
+            $uname = !empty($r['username']) ? ' (@' . htmlspecialchars((string) $r['username']) . ')' : '';
+            $tg = !empty($r['telegram_user_id']) ? 'TG: <code>' . $r['telegram_user_id'] . '</code>' : 'WA: <code>' . htmlspecialchars((string) $r['whatsapp_phone']) . '</code>';
+            $gcal = !empty($r['google_connected']) ? '☁️' : '—';
+            $cnt = (int) $r['active_schedules'];
+
+            $lines[] = "{$roleBadge} • <b>{$name}</b>{$uname}\n   {$tg} | Jadwal: <b>{$cnt}</b> | GCal: {$gcal}";
+        }
+
+        return ResponseFormatter::card('👥 <b>Daftar User &amp; Role (' . count($rows) . ')</b>', implode("\n\n", $lines));
     }
 
     public function getServerStatus(): string

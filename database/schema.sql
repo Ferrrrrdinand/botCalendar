@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS `users` (
   `whatsapp_phone` VARCHAR(30) NULL,
   `username` VARCHAR(100) NULL,
   `first_name` VARCHAR(150) NULL,
+  `role` ENUM('owner', 'user') NOT NULL DEFAULT 'user',
   `last_name` VARCHAR(150) NULL,
   `timezone` VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
   `google_connected` TINYINT(1) NOT NULL DEFAULT 0,

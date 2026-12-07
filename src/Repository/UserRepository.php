@@ -42,8 +42,8 @@ final class UserRepository
         }
 
         $insert = $this->pdo->prepare(
-            'INSERT INTO users (telegram_user_id, chat_id, username, first_name, last_name, timezone)
-             VALUES (:tg_id, :chat_id, :username, :first_name, :last_name, :tz)'
+            "INSERT INTO users (telegram_user_id, chat_id, username, first_name, role, last_name, timezone)
+             VALUES (:tg_id, :chat_id, :username, :first_name, 'user', :last_name, :tz)"
         );
         $insert->execute([
             'tg_id' => $telegramUserId,

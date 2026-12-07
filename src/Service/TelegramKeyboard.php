@@ -14,8 +14,17 @@ final class TelegramKeyboard
      *
      * @return array<string, mixed>
      */
-    public static function mainMenuReplyKeyboard(): array
+    public static function mainMenuReplyKeyboard(bool $isOwner = false): array
     {
+        $lastRow = [
+            ['text' => '🔍 Cari'],
+            ['text' => '☁️ Sync Google'],
+        ];
+        if ($isOwner) {
+            $lastRow[] = ['text' => '🖥️ Server'];
+        }
+        $lastRow[] = ['text' => '❓ Menu'];
+
         return [
             'keyboard' => [
                 [
@@ -37,12 +46,7 @@ final class TelegramKeyboard
                     ['text' => '📒 Catatan'],
                     ['text' => '🍅 Fokus 25m'],
                 ],
-                [
-                    ['text' => '🔍 Cari'],
-                    ['text' => '☁️ Sync Google'],
-                    ['text' => '🖥️ Server'],
-                    ['text' => '❓ Menu'],
-                ],
+                $lastRow,
             ],
             'resize_keyboard' => true,
             'is_persistent' => true,
@@ -54,8 +58,16 @@ final class TelegramKeyboard
      *
      * @return array<string, mixed>
      */
-    public static function helpInlineKeyboard(): array
+    public static function helpInlineKeyboard(bool $isOwner = false): array
     {
+        $lastRow = [
+            ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
+            ['text' => '☁️ Sync Kalender', 'callback_data' => '/sync'],
+        ];
+        if ($isOwner) {
+            $lastRow[] = ['text' => '🖥️ Panel Server', 'callback_data' => '/server'];
+        }
+
         return [
             'inline_keyboard' => [
                 [
@@ -77,11 +89,7 @@ final class TelegramKeyboard
                     ['text' => '📒 Catatan', 'callback_data' => '/notes'],
                     ['text' => '🍅 Fokus 25m', 'callback_data' => '/focus 25'],
                 ],
-                [
-                    ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
-                    ['text' => '☁️ Sync Kalender', 'callback_data' => '/sync'],
-                    ['text' => '🖥️ Panel Server', 'callback_data' => '/server'],
-                ],
+                $lastRow,
             ],
         ];
     }
@@ -111,6 +119,7 @@ final class TelegramKeyboard
                 [
                     ['text' => '⚡ Jalankan Cron', 'callback_data' => '/server_cron'],
                     ['text' => '🧹 Bersihkan DB', 'callback_data' => '/server_clean'],
+                    ['text' => '👥 Daftar User', 'callback_data' => '/server_users'],
                 ],
                 [
                     ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
