@@ -200,7 +200,7 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒🍅]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒]/u', trim($text)) === 1;
 
         if (str_contains(mb_strtolower($text), 'scan kuliah')) {
             $this->contextManager->clear($userId, $chatId);
@@ -292,7 +292,6 @@ final class SecretaryService
             IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::DAILY_SUMMARY => $this->handleDailySummary($user, $now),
             IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
-            IntentDetector::START_FOCUS => $this->handleStartFocus($user, $rawText, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText, $isOwner),
@@ -923,8 +922,8 @@ final class SecretaryService
                 . '• ' . htmlspecialchars((string) $nearest['title']) . " ({$badge})";
         }
 
-        $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
-        $footer = 'Tips: Gunakan tombol 🍅 Fokus 25m untuk sesi belajar bebas distraksi!';
+        $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard(!empty($user['role']) && $user['role'] === 'owner' || $this->isOwner($user));
+        $footer = 'Gunakan tombol 📅 Hari Ini atau 📝 Tugas untuk melihat detail kegiatan.';
         return ResponseFormatter::card('📊 <b>Ringkasan Produktivitas Anda</b>', $body, $footer);
     }
 
@@ -980,47 +979,6 @@ final class SecretaryService
             '📒 <b>Daftar Catatan Pribadi</b>',
             implode("\n\n", $lines),
             'Tambah catatan baru: ketik "Catatan: isi catatan Anda"'
-        );
-    }
-
-    /**
-     * @param array<string, mixed> $user
-     */
-    private function handleStartFocus(array $user, string $rawText, DateTimeImmutable $now): string
-    {
-        $userId = (int) $user['id'];
-        $minutes = 25;
-        if (preg_match('/(\d{1,3})/', $rawText, $m)) {
-            $minutes = max(1, min(180, (int) $m[1]));
-        }
-
-        $endDt = $now->modify("+{$minutes} minutes");
-        $label = $minutes <= 10 ? "Istirahat {$minutes} Menit ☕" : "Sesi Fokus {$minutes} Menit 🍅";
-
-        $scheduleId = $this->scheduleRepo->create([
-            'user_id' => $userId,
-            'title' => $label,
-            'category' => 'schedule',
-            'description' => 'Timer Fokus / Pomodoro',
-            'event_date' => $endDt->format('Y-m-d'),
-            'start_time' => $endDt->format('H:i:s'),
-            'end_time' => $endDt->format('H:i:s'),
-            'duration_minutes' => $minutes,
-            'reminder_minutes' => 0,
-            'sync_status' => 'local_only',
-            'status' => 'active',
-        ]);
-        $this->reminderRepo->create($scheduleId, $userId, $endDt->format('Y-m-d H:i:s'));
-
-        $this->lastReplyMarkup = TelegramKeyboard::focusInlineKeyboard();
-        $endStr = $endDt->format('H:i');
-
-        return ResponseFormatter::card(
-            "🍅 <b>{$label} Dimulai!</b>",
-            "⏱️ Durasi: <b>{$minutes} menit</b>\n"
-            . "🔔 Selesai pukul: <b>{$endStr} WIB</b>\n\n"
-            . 'Fokuslah pada satu tugas—saya akan mengirim notifikasi saat waktu habis!',
-            'Gunakan tombol di bawah untuk memilih durasi timer lainnya.'
         );
     }
 

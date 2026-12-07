@@ -44,7 +44,6 @@ final class TelegramKeyboard
                 [
                     ['text' => '📊 Ringkasan'],
                     ['text' => '📒 Catatan'],
-                    ['text' => '🍅 Fokus 25m'],
                 ],
                 $lastRow,
             ],
@@ -87,7 +86,6 @@ final class TelegramKeyboard
                 [
                     ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
                     ['text' => '📒 Catatan', 'callback_data' => '/notes'],
-                    ['text' => '🍅 Fokus 25m', 'callback_data' => '/focus 25'],
                 ],
                 $lastRow,
             ],
@@ -336,26 +334,6 @@ final class TelegramKeyboard
             ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
         ];
         return ['inline_keyboard' => $rows];
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    public static function focusInlineKeyboard(): array
-    {
-        return [
-            'inline_keyboard' => [
-                [
-                    ['text' => '🍅 25 Menit', 'callback_data' => '/focus 25'],
-                    ['text' => '🔥 50 Menit', 'callback_data' => '/focus 50'],
-                    ['text' => '☕ Istirahat 5m', 'callback_data' => '/focus 5'],
-                ],
-                [
-                    ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
-                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
-                ],
-            ],
-        ];
     }
 
     private static function fitCallback(string $prefix, string $title): string

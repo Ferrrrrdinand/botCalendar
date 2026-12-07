@@ -194,11 +194,10 @@ assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('🖥️ Server', $
 assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server', $ref)['intent'], 'Command: /server');
 assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server_pull', $ref)['intent'], 'Callback: /server_pull');
 
-// 12. Summary, Notes, Focus Timer & ResponseFormatter
+// 12. Summary, Notes & ResponseFormatter
 assertSameValue(IntentDetector::DAILY_SUMMARY, $nlp->analyze('📊 Ringkasan', $ref)['intent'], 'Button: Ringkasan');
 assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('📒 Catatan', $ref)['intent'], 'Button: Catatan');
 assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('Catatan: bawa laptop besok', $ref)['intent'], 'Note prefix');
-assertSameValue(IntentDetector::START_FOCUS, $nlp->analyze('🍅 Fokus 25m', $ref)['intent'], 'Button: Fokus 25m');
 assertSameValue('█████░░░░░ 50%', ResponseFormatter::progressBar(1, 2), 'Progress bar 50%');
 
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
