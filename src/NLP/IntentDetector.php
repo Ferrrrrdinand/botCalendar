@@ -25,6 +25,9 @@ final class IntentDetector
     public const COMPLETE_TASK = 'COMPLETE_TASK';
     public const CHECK_CLASSES = 'CHECK_CLASSES';
     public const MANAGE_SERVER = 'MANAGE_SERVER';
+    public const DAILY_SUMMARY = 'DAILY_SUMMARY';
+    public const MANAGE_NOTES = 'MANAGE_NOTES';
+    public const START_FOCUS = 'START_FOCUS';
     public const HELP = 'HELP';
 
     private SynonymDictionary $synonyms;
@@ -90,6 +93,15 @@ final class IntentDetector
         }
         if (preg_match('/^\/server(_\w+)?\b/u', $raw) || str_contains($raw, '🖥️ server')) {
             return self::MANAGE_SERVER;
+        }
+        if (preg_match('/^\/(summary|stats|ringkasan)\b/u', $raw) || str_contains($raw, '📊 ringkasan')) {
+            return self::DAILY_SUMMARY;
+        }
+        if (preg_match('/^\/(notes?|delnote|catatan)\b/u', $raw) || str_contains($raw, '📒 catatan') || preg_match('/^(catatan|note)\s*:/iu', $raw)) {
+            return self::MANAGE_NOTES;
+        }
+        if (preg_match('/^\/(focus|pomodoro)\b/u', $raw) || str_contains($raw, '🍅 fokus')) {
+            return self::START_FOCUS;
         }
 
         // 2. Google integration intents

@@ -10,6 +10,7 @@ use App\NLP\NlpEngine;
 use App\NLP\SynonymDictionary;
 use App\Repository\ContextRepository;
 use App\Repository\GoogleTokenRepository;
+use App\Repository\NoteRepository;
 use App\Repository\ReminderRepository;
 use App\Repository\ScheduleRepository;
 use App\Repository\UserRepository;
@@ -107,7 +108,8 @@ final class Container
             $tz,
             new OcrService((string) ($this->config['ocr']['ocr_space_api_key'] ?? 'helloworld')),
             new ClassScheduleImageParser($tz),
-            $hostingManager
+            $hostingManager,
+            new NoteRepository($pdo)
         );
     }
 }

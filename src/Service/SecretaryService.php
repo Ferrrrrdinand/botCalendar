@@ -7,6 +7,7 @@ namespace App\Service;
 use App\NLP\ClassScheduleImageParser;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
+use App\Repository\NoteRepository;
 use App\Repository\ReminderRepository;
 use App\Repository\ScheduleRepository;
 use App\Repository\UserRepository;
@@ -24,6 +25,7 @@ final class SecretaryService
     private OcrService $ocr;
     private ClassScheduleImageParser $imageParser;
     private ?HostingManagerService $hostingManager;
+    private ?NoteRepository $noteRepo;
     /** @var array<string, mixed>|null */
     private ?array $lastReplyMarkup = null;
 
@@ -40,12 +42,14 @@ final class SecretaryService
         string $timezone = 'Asia/Jakarta',
         ?OcrService $ocr = null,
         ?ClassScheduleImageParser $imageParser = null,
-        ?HostingManagerService $hostingManager = null
+        ?HostingManagerService $hostingManager = null,
+        ?NoteRepository $noteRepo = null
     ) {
         $this->timezone = new DateTimeZone($timezone);
         $this->ocr = $ocr ?? new OcrService();
         $this->imageParser = $imageParser ?? new ClassScheduleImageParser($timezone);
         $this->hostingManager = $hostingManager;
+        $this->noteRepo = $noteRepo;
     }
 
     /**
@@ -180,7 +184,7 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒🍅]/u', trim($text)) === 1;
 
         if (str_contains(mb_strtolower($text), 'scan kuliah')) {
             $this->contextManager->clear($userId, $chatId);
@@ -268,6 +272,9 @@ final class SecretaryService
             IntentDetector::COMPLETE_TASK => $this->handleCompleteTask($user, $entities),
             IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now, $rawText),
             IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
+            IntentDetector::DAILY_SUMMARY => $this->handleDailySummary($user, $now),
+            IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
+            IntentDetector::START_FOCUS => $this->handleStartFocus($user, $rawText, $now),
             IntentDetector::CONNECT_GOOGLE => $this->handleConnectGoogle($userId),
             IntentDetector::SYNC_CALENDAR => $this->handleSyncCalendar($user, $now),
             default => $this->buildHelpWithKeyboard($user['first_name'] ?? null, $rawText),
@@ -398,16 +405,17 @@ final class SecretaryService
 
         $this->lastReplyMarkup = TelegramKeyboard::afterCreateInlineKeyboard();
 
-        return "{$header}\n\n"
-            . '📌 <b>' . htmlspecialchars($title) . "</b>\n"
+        $body = '📌 <b>' . htmlspecialchars($title) . "</b>\n"
             . "📅 {$dateLabel}\n"
-            . "🕒 {$timeRange}"
+            . ResponseFormatter::timePeriodIcon($startTime) . " {$timeRange}"
             . $recLine
             . $locLine
             . $descLine
             . $remLine
             . $syncNote
             . $conflictWarning;
+
+        return ResponseFormatter::card($header, $body);
     }
 
     private function handleListByDate(
@@ -828,6 +836,142 @@ final class SecretaryService
     }
 
     /**
+     * @param array<string, mixed> $user
+     */
+    private function handleDailySummary(array $user, DateTimeImmutable $now): string
+    {
+        $userId = (int) $user['id'];
+        $today = $now->format('Y-m-d');
+        $todayItems = $this->scheduleRepo->findByDate($userId, $today);
+        $activeTasks = $this->scheduleRepo->findByCategory($userId, 'task', $now->modify('-7 days')->format('Y-m-d'), 50);
+        $classesTomorrow = $this->scheduleRepo->findByCategoryAndDate($userId, 'class', $now->modify('+1 day')->format('Y-m-d'));
+
+        $completedTasks = 0;
+        try {
+            $stmt = $this->pdo->prepare("SELECT COUNT(*) FROM schedules WHERE user_id = :uid AND category = 'task' AND status = 'completed'");
+            $stmt->execute(['uid' => $userId]);
+            $completedTasks = (int) $stmt->fetchColumn();
+        } catch (Throwable) {
+        }
+
+        $totalTasks = $completedTasks + count($activeTasks);
+        $bar = ResponseFormatter::progressBar($completedTasks, $totalTasks);
+
+        $body = '📅 <b>Tanggal:</b> ' . $this->formatDateIndonesian($today) . "\n"
+            . '📌 <b>Agenda Hari Ini:</b> ' . count($todayItems) . " kegiatan\n"
+            . '🎓 <b>Kuliah Besok:</b> ' . count($classesTomorrow) . " mata kuliah\n"
+            . '📝 <b>Tugas Aktif:</b> ' . count($activeTasks) . " (Selesai: {$completedTasks})\n"
+            . "📊 <b>Progres Tugas:</b> <code>{$bar}</code>";
+
+        if ($activeTasks !== []) {
+            $nearest = $activeTasks[0];
+            $badge = ResponseFormatter::urgencyBadge((string) $nearest['event_date'], $now);
+            $body .= "\n\n🔥 <b>Deadline Terdekat:</b>\n"
+                . '• ' . htmlspecialchars((string) $nearest['title']) . " ({$badge})";
+        }
+
+        $this->lastReplyMarkup = TelegramKeyboard::helpInlineKeyboard();
+        $footer = 'Tips: Gunakan tombol 🍅 Fokus 25m untuk sesi belajar bebas distraksi!';
+        return ResponseFormatter::card('📊 <b>Ringkasan Produktivitas Anda</b>', $body, $footer);
+    }
+
+    private function handleManageNotes(int $userId, string $rawText): string
+    {
+        if ($this->noteRepo === null) {
+            return '⚠️ Fitur catatan belum aktif.';
+        }
+
+        $trimmed = trim($rawText);
+        if (preg_match('/^\/delnote\s+(\d+)$/i', $trimmed, $m)) {
+            $this->noteRepo->delete((int) $m[1], $userId);
+            $notes = $this->noteRepo->findByUser($userId, 15);
+            $this->lastReplyMarkup = TelegramKeyboard::notesInlineKeyboard($notes);
+            return ResponseFormatter::card('🗑️ <b>Catatan Dihapus!</b>', 'Catatan berhasil dihapus dari daftar.');
+        }
+
+        // Check if user is adding a note: "/note ...", "catatan: ...", "note: ..."
+        $noteContent = null;
+        if (preg_match('/^(?:\/note|catatan|note)\s*:?\s+(.+)$/isu', $trimmed, $m)) {
+            $cand = trim($m[1]);
+            if (mb_strtolower($cand) !== 'catatan' && !str_contains(mb_strtolower($trimmed), '📒 catatan')) {
+                $noteContent = $cand;
+            }
+        }
+
+        if ($noteContent !== null && $noteContent !== '') {
+            $this->noteRepo->create($userId, $noteContent);
+            $notes = $this->noteRepo->findByUser($userId, 15);
+            $this->lastReplyMarkup = TelegramKeyboard::notesInlineKeyboard($notes);
+            return ResponseFormatter::card(
+                '📒 <b>Catatan Disimpan!</b>',
+                '📌 ' . htmlspecialchars($noteContent),
+                'Ketik /notes atau klik tombol 📒 Catatan untuk melihat semua catatan.'
+            );
+        }
+
+        $notes = $this->noteRepo->findByUser($userId, 15);
+        $this->lastReplyMarkup = TelegramKeyboard::notesInlineKeyboard($notes);
+        if ($notes === []) {
+            return ResponseFormatter::card(
+                '📒 <b>Catatan Pribadi</b>',
+                'Belum ada catatan tersimpan.',
+                'Cara tambah cepat: ketik "Catatan: bawa jas almamater besok" atau "/note beli tinta"'
+            );
+        }
+
+        $lines = [];
+        foreach ($notes as $idx => $n) {
+            $lines[] = ($idx + 1) . '. ' . htmlspecialchars((string) $n['content']);
+        }
+        return ResponseFormatter::card(
+            '📒 <b>Daftar Catatan Pribadi</b>',
+            implode("\n\n", $lines),
+            'Tambah catatan baru: ketik "Catatan: isi catatan Anda"'
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $user
+     */
+    private function handleStartFocus(array $user, string $rawText, DateTimeImmutable $now): string
+    {
+        $userId = (int) $user['id'];
+        $minutes = 25;
+        if (preg_match('/(\d{1,3})/', $rawText, $m)) {
+            $minutes = max(1, min(180, (int) $m[1]));
+        }
+
+        $endDt = $now->modify("+{$minutes} minutes");
+        $label = $minutes <= 10 ? "Istirahat {$minutes} Menit ☕" : "Sesi Fokus {$minutes} Menit 🍅";
+
+        $scheduleId = $this->scheduleRepo->create([
+            'user_id' => $userId,
+            'title' => $label,
+            'category' => 'schedule',
+            'description' => 'Timer Fokus / Pomodoro',
+            'event_date' => $endDt->format('Y-m-d'),
+            'start_time' => $endDt->format('H:i:s'),
+            'end_time' => $endDt->format('H:i:s'),
+            'duration_minutes' => $minutes,
+            'reminder_minutes' => 0,
+            'sync_status' => 'local_only',
+            'status' => 'active',
+        ]);
+        $this->reminderRepo->create($scheduleId, $userId, $endDt->format('Y-m-d H:i:s'));
+
+        $this->lastReplyMarkup = TelegramKeyboard::focusInlineKeyboard();
+        $endStr = $endDt->format('H:i');
+
+        return ResponseFormatter::card(
+            "🍅 <b>{$label} Dimulai!</b>",
+            "⏱️ Durasi: <b>{$minutes} menit</b>\n"
+            . "🔔 Selesai pukul: <b>{$endStr} WIB</b>\n\n"
+            . 'Fokuslah pada satu tugas—saya akan mengirim notifikasi saat waktu habis!',
+            'Gunakan tombol di bawah untuk memilih durasi timer lainnya.'
+        );
+    }
+
+    /**
      * Pull events from Google Calendar into local MySQL without creating duplicates.
      */
     private function pullFromGoogle(int $userId, string $startDate, string $endDate, DateTimeImmutable $now): int
@@ -887,20 +1031,25 @@ final class SecretaryService
      */
     private function formatScheduleList(string $header, array $items, bool $showDate): string
     {
-        $lines = [$header, ''];
+        $now = new DateTimeImmutable('now', $this->timezone);
+        $lines = [];
         foreach ($items as $idx => $item) {
             $num = $idx + 1;
             $icon = match ($item['category'] ?? 'schedule') {
                 'task' => '📝 ',
                 'class' => '🎓 ',
-                default => '',
+                default => ResponseFormatter::timePeriodIcon((string) $item['start_time']) . ' ',
             };
             $time = substr((string) $item['start_time'], 0, 5) . ' - ' . substr((string) $item['end_time'], 0, 5);
             $datePrefix = $showDate ? $this->formatDateIndonesian((string) $item['event_date']) . ' • ' : '';
-            $loc = !empty($item['location']) ? ' 📍 ' . htmlspecialchars((string) $item['location']) : '';
-            $lines[] = "{$num}. {$icon}<b>" . htmlspecialchars((string) $item['title']) . "</b>\n   🕒 {$datePrefix}{$time} WIB{$loc}";
+            $badge = ($item['category'] ?? 'schedule') === 'task'
+                ? ' (' . ResponseFormatter::urgencyBadge((string) $item['event_date'], $now) . ')'
+                : '';
+            $loc = !empty($item['location']) ? "\n   📍 " . htmlspecialchars((string) $item['location']) : '';
+            $lines[] = "{$num}. {$icon}<b>" . htmlspecialchars((string) $item['title']) . "</b>{$badge}\n   🕒 {$datePrefix}{$time} WIB{$loc}";
         }
-        return implode("\n", $lines);
+
+        return ResponseFormatter::card($header, implode("\n\n", $lines));
     }
 
     private function formatDateIndonesian(string $isoDate): string
@@ -920,25 +1069,17 @@ final class SecretaryService
     private function buildHelpMessage(?string $firstName): string
     {
         $greet = $firstName ? 'Halo <b>' . htmlspecialchars($firstName) . '</b>! ' : 'Halo! ';
-        return $greet . "Saya <b>Asisten Pribadi AI</b> Anda (100% lokal & cepat).\n\n"
-            . "Anda bisa berbicara dengan bahasa sehari-hari, misalnya:\n"
+        $body = $greet . "Saya <b>Fernova AI Secretary</b> — asisten pribadi Anda untuk jadwal, kuliah, tugas, catatan, fokus, &amp; server.\n\n"
+            . "🗣️ <b>Contoh Perintah Alami:</b>\n"
             . "• <i>\"Deadline tugas Statkom besok jam 23:59\"</i>\n"
-            . "• <i>\"Setiap hari Senin jam 08:00 - 10:30 kuliah AI di Ruang B201\"</i>\n"
+            . "• <i>\"Setiap hari Senin jam 08:00 kuliah AI di Ruang B201\"</i>\n"
             . "• <i>\"Tugas Statkom sudah selesai\"</i>\n"
-            . "• <i>\"Besok jam 10 pagi ada rapat proyek di Ruang A\"</i>\n"
-            . "• <i>\"Ingatkan saya minum obat 30 menit lagi\"</i>\n"
-            . "• <i>\"Ubah rapat proyek jadi lusa jam 14:00\"</i>\n"
-            . "• <i>\"Cek bentrok hari ini\"</i>\n\n"
-            . "<b>Perintah Cepat:</b>\n"
-            . "/today — Jadwal hari ini\n"
-            . "/tomorrow — Jadwal besok\n"
-            . "/week — Jadwal minggu ini\n"
-            . "/tasks — Daftar deadline tugas aktif\n"
-            . "/done — Tandai tugas selesai\n"
-            . "/kuliah — Daftar jadwal kuliah\n"
-            . "/connect — Hubungkan Google Calendar\n"
-            . "/sync — Sinkronkan ke Google Calendar\n"
-            . "/help — Tampilkan panduan ini";
+            . "• <i>\"Catatan: bawa jas almamater besok\"</i>\n"
+            . "• <i>\"Besok jam 10 pagi ada rapat proyek\"</i>\n"
+            . "• 📷 <i>Kirim foto jadwal KRS untuk impor otomatis!</i>";
+
+        $footer = 'Gunakan tombol cepat di bawah pesan atau menu tombol di bawah layar.';
+        return ResponseFormatter::card('✨ <b>Fernova Personal AI Assistant</b>', $body, $footer);
     }
 
     /**

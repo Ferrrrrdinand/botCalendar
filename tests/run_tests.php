@@ -6,6 +6,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use App\NLP\ClassScheduleImageParser;
 use App\NLP\DateParser;
+use App\Service\ResponseFormatter;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
 use App\NLP\SynonymDictionary;
@@ -192,6 +193,13 @@ assertSameValue('08:30:00', $krsParsed[7]['start_time'], 'KRS row 8 start_time')
 assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('🖥️ Server', $ref)['intent'], 'Button: Server');
 assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server', $ref)['intent'], 'Command: /server');
 assertSameValue(IntentDetector::MANAGE_SERVER, $nlp->analyze('/server_pull', $ref)['intent'], 'Callback: /server_pull');
+
+// 12. Summary, Notes, Focus Timer & ResponseFormatter
+assertSameValue(IntentDetector::DAILY_SUMMARY, $nlp->analyze('📊 Ringkasan', $ref)['intent'], 'Button: Ringkasan');
+assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('📒 Catatan', $ref)['intent'], 'Button: Catatan');
+assertSameValue(IntentDetector::MANAGE_NOTES, $nlp->analyze('Catatan: bawa laptop besok', $ref)['intent'], 'Note prefix');
+assertSameValue(IntentDetector::START_FOCUS, $nlp->analyze('🍅 Fokus 25m', $ref)['intent'], 'Button: Fokus 25m');
+assertSameValue('█████░░░░░ 50%', ResponseFormatter::progressBar(1, 2), 'Progress bar 50%');
 
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

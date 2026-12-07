@@ -34,6 +34,11 @@ final class TelegramKeyboard
                     ['text' => '📷 Scan Kuliah'],
                 ],
                 [
+                    ['text' => '📊 Ringkasan'],
+                    ['text' => '📒 Catatan'],
+                    ['text' => '🍅 Fokus 25m'],
+                ],
+                [
                     ['text' => '🔍 Cari'],
                     ['text' => '☁️ Sync Google'],
                     ['text' => '🖥️ Server'],
@@ -68,6 +73,11 @@ final class TelegramKeyboard
                     ['text' => '➕ Tambah Jadwal', 'callback_data' => '/add'],
                     ['text' => '➕ Tambah Tugas', 'callback_data' => '➕ Tambah Tugas'],
                     ['text' => '📷 Scan Kuliah', 'callback_data' => '📷 Scan Kuliah'],
+                ],
+                [
+                    ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
+                    ['text' => '📒 Catatan', 'callback_data' => '/notes'],
+                    ['text' => '🍅 Fokus 25m', 'callback_data' => '/focus 25'],
                 ],
                 [
                     ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
@@ -296,6 +306,49 @@ final class TelegramKeyboard
         ];
 
         return ['inline_keyboard' => $rows];
+    }
+
+    /**
+     * @param list<array<string, mixed>> $notes
+     * @return array<string, mixed>
+     */
+    public static function notesInlineKeyboard(array $notes): array
+    {
+        $rows = [];
+        foreach (array_slice($notes, 0, 4) as $n) {
+            $id = (int) ($n['id'] ?? 0);
+            $preview = mb_substr((string) ($n['content'] ?? ''), 0, 22);
+            if ($id > 0) {
+                $rows[] = [
+                    ['text' => "🗑️ Hapus: {$preview}...", 'callback_data' => "/delnote {$id}"],
+                ];
+            }
+        }
+        $rows[] = [
+            ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
+            ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+        ];
+        return ['inline_keyboard' => $rows];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function focusInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => '🍅 25 Menit', 'callback_data' => '/focus 25'],
+                    ['text' => '🔥 50 Menit', 'callback_data' => '/focus 50'],
+                    ['text' => '☕ Istirahat 5m', 'callback_data' => '/focus 5'],
+                ],
+                [
+                    ['text' => '📊 Ringkasan', 'callback_data' => '/summary'],
+                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
+                ],
+            ],
+        ];
     }
 
     private static function fitCallback(string $prefix, string $title): string
