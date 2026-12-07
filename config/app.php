@@ -39,4 +39,7 @@ return [
         'default_reminder_minutes' => (int) (getenv('DEFAULT_REMINDER_MINUTES') ?: 15),
         'context_ttl_minutes' => (int) (getenv('CONTEXT_TTL_MINUTES') ?: 15),
     ],
+    'ocr' => [
+        'ocr_space_api_key' => getenv('OCR_SPACE_API_KEY') ?: 'helloworld',
+    ],
 ];

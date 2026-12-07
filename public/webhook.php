@@ -78,6 +78,34 @@ try {
         );
 
         $telegram->sendMessage($chatId, $reply);
+    } elseif (isset($update['message']['photo']) && is_array($update['message']['photo'])) {
+        $msg = $update['message'];
+        $chatId = (int) $msg['chat']['id'];
+        $from = $msg['from'] ?? [];
+        $telegramUserId = (int) ($from['id'] ?? $chatId);
+        $photos = $msg['photo'];
+        $bestPhoto = end($photos);
+        $fileId = (string) ($bestPhoto['file_id'] ?? '');
+
+        if ($fileId !== '') {
+            $fileInfo = $telegram->getFile($fileId);
+            $filePath = (string) ($fileInfo['result']['file_path'] ?? '');
+            if ($filePath !== '') {
+                $ext = pathinfo($filePath, PATHINFO_EXTENSION) ?: 'jpg';
+                $imageBytes = $telegram->downloadFileContent($filePath);
+                $reply = $secretary->handleClassSchedulePhoto(
+                    $telegramUserId,
+                    $chatId,
+                    $imageBytes,
+                    $ext,
+                    $msg['caption'] ?? null,
+                    $from['username'] ?? null,
+                    $from['first_name'] ?? null,
+                    $from['last_name'] ?? null
+                );
+                $telegram->sendMessage($chatId, $reply);
+            }
+        }
     }
 
     echo json_encode(['ok' => true]);

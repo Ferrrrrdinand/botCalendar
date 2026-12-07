@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\NLP\ClassScheduleImageParser;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
 use App\Repository\ReminderRepository;
@@ -20,6 +21,8 @@ use Throwable;
 final class SecretaryService
 {
     private DateTimeZone $timezone;
+    private OcrService $ocr;
+    private ClassScheduleImageParser $imageParser;
 
     public function __construct(
         private PDO $pdo,
@@ -31,9 +34,13 @@ final class SecretaryService
         private GoogleCalendarService $googleCalendar,
         private int $defaultDurationMinutes = 60,
         private int $defaultReminderMinutes = 15,
-        string $timezone = 'Asia/Jakarta'
+        string $timezone = 'Asia/Jakarta',
+        ?OcrService $ocr = null,
+        ?ClassScheduleImageParser $imageParser = null
     ) {
         $this->timezone = new DateTimeZone($timezone);
+        $this->ocr = $ocr ?? new OcrService();
+        $this->imageParser = $imageParser ?? new ClassScheduleImageParser($timezone);
     }
 
     /**
@@ -59,6 +66,83 @@ final class SecretaryService
         $user = $this->userRepo->findOrCreateByWhatsApp($phone, $firstName);
         $chatId = (int) ($user['chat_id'] ?? 0);
         return $this->processUserMessage($user, $chatId, $text);
+    }
+
+    /**
+     * Extract and save recurring class schedules from an uploaded schedule photo (OCR + Rule-Based Parser).
+     */
+    public function handleClassSchedulePhoto(
+        int $telegramUserId,
+        int $chatId,
+        string $imageBytes,
+        string $extension = 'jpg',
+        ?string $caption = null,
+        ?string $username = null,
+        ?string $firstName = null,
+        ?string $lastName = null
+    ): string {
+        $user = $this->userRepo->findOrCreateByTelegram($telegramUserId, $chatId, $username, $firstName, $lastName);
+        $now = new DateTimeImmutable('now', $this->timezone);
+
+        try {
+            $ocrText = $this->ocr->extractTextFromImageBytes($imageBytes, $extension);
+        } catch (Throwable $e) {
+            return '⚠️ Gagal membaca gambar: ' . htmlspecialchars($e->getMessage());
+        }
+
+        if (trim($ocrText) === '') {
+            return "📷 Gambar tidak mengandung teks yang terbaca.\nPastikan foto jadwal kuliah terlihat jelas, terang, dan tidak buram.";
+        }
+
+        $entries = $this->imageParser->parse($ocrText, $now);
+        if ($entries === []) {
+            $preview = htmlspecialchars(mb_substr(trim($ocrText), 0, 350));
+            return "📷 Saya berhasil membaca teks dari foto, namun belum menemukan format baris jadwal kuliah (Hari + Jam + Mata Kuliah).\n\n"
+                . "<b>Teks terbaca:</b>\n<code>{$preview}</code>\n\n"
+                . '<i>Tips: Foto bagian tabel jadwal yang memuat Hari (Senin..Sabtu), Jam (misal 08:00 - 10:30), dan Nama Mata Kuliah.</i>';
+        }
+
+        $savedLines = [];
+        $syncedCount = 0;
+
+        foreach ($entries as $idx => $entry) {
+            $entities = [
+                'title' => $entry['title'],
+                'category' => 'class',
+                'is_recurring' => true,
+                'event_date' => $entry['event_date'],
+                'start_time' => $entry['start_time'],
+                'end_time' => $entry['end_time'],
+                'duration_minutes' => $entry['duration_minutes'],
+                'location' => $entry['location'],
+                'description' => $caption ? 'Dari foto jadwal: ' . $caption : 'Diimpor otomatis dari foto jadwal kuliah',
+                'reminder_minutes' => $this->defaultReminderMinutes,
+            ];
+
+            $res = $this->handleCreateSchedule($user, $entities, false);
+            if (str_contains($res, 'Tersinkron ke Google Calendar')) {
+                $syncedCount++;
+            }
+
+            $loc = !empty($entry['location']) ? ' 📍 ' . htmlspecialchars((string) $entry['location']) : '';
+            $savedLines[] = sprintf(
+                "%d. 🎓 <b>%s</b>\n   📅 Setiap %s • %s - %s WIB%s",
+                $idx + 1,
+                htmlspecialchars($entry['title']),
+                $entry['day_name'],
+                substr($entry['start_time'], 0, 5),
+                substr($entry['end_time'], 0, 5),
+                $loc
+            );
+        }
+
+        $syncInfo = !empty($user['google_connected'])
+            ? "\n\n☁️ {$syncedCount}/" . count($entries) . ' mata kuliah tersinkron ke Google Calendar (berulang 16 minggu).'
+            : "\n\n<i>Ketik /connect jika ingin menyinkronkan ke Google Calendar.</i>";
+
+        return '📷✅ <b>Berhasil Membaca ' . count($entries) . " Jadwal Kuliah dari Foto!</b>\n\n"
+            . implode("\n", $savedLines)
+            . $syncInfo;
     }
 
     /**

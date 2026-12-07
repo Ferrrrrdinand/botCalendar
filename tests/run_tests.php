@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+use App\NLP\ClassScheduleImageParser;
 use App\NLP\DateParser;
 use App\NLP\IntentDetector;
 use App\NLP\NlpEngine;
@@ -131,6 +132,26 @@ assertSameValue('Ruang B201', $kuliah['entities']['location'], 'Class location')
 
 $checkClasses = $nlp->analyze('Jadwal kuliah apa saja?', $ref);
 assertSameValue(IntentDetector::CHECK_CLASSES, $checkClasses['intent'], 'Intent: CHECK_CLASSES');
+
+// 8. ClassScheduleImageParser (OCR text -> class entries)
+$imgParser = new ClassScheduleImageParser('Asia/Jakarta');
+$sampleOcr = <<<TEXT
+Senin 08:00 - 10:30 Kecerdasan Buatan R. B201
+Selasa, 13.00-15.30 Basis Data Lab 2
+Rabu
+09:30 - 11:10
+Pemrograman Web
+Ruang C302
+TEXT;
+
+$parsedClasses = $imgParser->parse($sampleOcr, $ref);
+assertSameValue(3, count($parsedClasses), 'OCR Parser: extracts 3 classes');
+assertSameValue('Kecerdasan Buatan', $parsedClasses[0]['title'], 'OCR Parser row 1 title');
+assertSameValue('R. B201', $parsedClasses[0]['location'], 'OCR Parser row 1 room');
+assertSameValue('Basis Data', $parsedClasses[1]['title'], 'OCR Parser row 2 title');
+assertSameValue('13:00:00', $parsedClasses[1]['start_time'], 'OCR Parser row 2 start_time');
+assertSameValue('Pemrograman Web', $parsedClasses[2]['title'], 'OCR Parser row 3 multi-line title');
+assertSameValue('Ruang C302', $parsedClasses[2]['location'], 'OCR Parser row 3 multi-line room');
 
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

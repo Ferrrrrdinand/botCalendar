@@ -73,6 +73,44 @@ final class TelegramClient
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function getFile(string $fileId): array
+    {
+        return $this->request('getFile', ['file_id' => $fileId]);
+    }
+
+    public function downloadFileContent(string $filePath): string
+    {
+        if ($this->botToken === '') {
+            throw new RuntimeException('TELEGRAM_BOT_TOKEN is not configured.');
+        }
+
+        $url = 'https://api.telegram.org/file/bot' . $this->botToken . '/' . ltrim($filePath, '/');
+        $ch = curl_init($url);
+        if ($ch === false) {
+            throw new RuntimeException('Failed to initialize cURL.');
+        }
+
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_CONNECTTIMEOUT => 5,
+        ]);
+
+        $data = curl_exec($ch);
+        $err = curl_error($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($data === false || $code >= 400) {
+            throw new RuntimeException('Failed to download Telegram file: ' . $err);
+        }
+
+        return $data;
+    }
+
+    /**
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
      */
