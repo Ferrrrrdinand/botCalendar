@@ -978,21 +978,13 @@ final class HostingManagerService
             $changes[] = '🔄 <b>Server Baru Saja Diperbarui (Kode):</b> <code>' . htmlspecialchars($prevCommit) . '</code> ➜ <code>' . htmlspecialchars($currCommit) . '</code>';
         }
 
-        // 3. Disk Penuh Saja (Server disk >= 90% atau <= 5 GB bebas, atau DB >= 90% dari kuota 2 GB)
+        // 3. Disk Penuh Saja (Sisa disk server <= 5 GB, atau DB >= 90% dari kuota 2 GB)
         $isDiskFull = static function (array $snap): bool {
             $free = $snap['disk_free_gb'] ?? null;
-            $total = $snap['disk_total_gb'] ?? null;
             if (!is_numeric($free)) {
                 return false;
             }
-            $freeGb = (float) $free;
-            if ($freeGb <= 5.0) {
-                return true;
-            }
-            if (is_numeric($total) && (float) $total > 0) {
-                return (($freeGb / (float) $total) <= 0.10);
-            }
-            return false;
+            return (float) $free <= 5.0;
         };
 
         if ($isDiskFull($curr) && !$isDiskFull($prev)) {
