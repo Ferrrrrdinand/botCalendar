@@ -52,6 +52,20 @@ try {
     $databases = [];
 }
 
+$appCommit = null;
+$gitHead = dirname(__DIR__) . '/.git/HEAD';
+if (is_file($gitHead)) {
+    $head = trim((string) @file_get_contents($gitHead));
+    if (str_starts_with($head, 'ref: ')) {
+        $refFile = dirname(__DIR__) . '/.git/' . trim(substr($head, 5));
+        if (is_file($refFile)) {
+            $appCommit = substr(trim((string) @file_get_contents($refFile)), 0, 7);
+        }
+    } elseif ($head !== '') {
+        $appCommit = substr($head, 0, 7);
+    }
+}
+
 echo json_encode([
     'ok' => true,
     'php_version' => PHP_VERSION,
@@ -59,6 +73,7 @@ echo json_encode([
     'disk_free_gb' => $free !== false ? round($free / 1073741824, 2) : null,
     'disk_total_gb' => $total !== false ? round($total / 1073741824, 2) : null,
     'hostname' => gethostname() ?: 'unknown',
+    'app_commit' => $appCommit,
     'db_quota_mb' => 2048,
     'total_db_mb' => round($totalDbMb, 2),
     'databases' => $databases,

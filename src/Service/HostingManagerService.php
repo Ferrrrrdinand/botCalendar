@@ -749,11 +749,22 @@ final class HostingManagerService
             $sslLow = str_contains($sslStatus, 'Expired') || str_contains($sslStatus, 'No SSL')
                 || (preg_match('/^(\d+)\s+hari/', $sslStatus, $sm) && (int) $sm[1] < 7);
 
+            $prevCode = isset($site['last_status']) ? (int) $site['last_status'] : null;
             $isDown = ($code === 0 || $code >= 400);
             $this->pdo->prepare('UPDATE monitored_sites SET last_status = :st WHERE id = :id')
                 ->execute(['st' => $code, 'id' => $site['id']]);
 
-            if ($isDown || $sslLow) {
+            if ($prevCode !== null && ($prevCode === 0 || $prevCode >= 400) && !$isDown) {
+                $msg = ResponseFormatter::card(
+                    '🟢 <b>Website Kembali Online!</b>',
+                    "🟢 <b>{$label}</b>\n🔗 {$url}\n✅ Status: <code>HTTP {$code}</code>"
+                );
+                try {
+                    $this->telegram->sendMessage($this->adminTelegramId, $msg);
+                    $alerts++;
+                } catch (Throwable) {
+                }
+            } elseif ($isDown || $sslLow) {
                 $lastAlert = !empty($site['last_alert_at']) ? new DateTimeImmutable((string) $site['last_alert_at'], $this->timezone) : null;
                 if ($lastAlert === null || $lastAlert->modify('+3 hours') <= $now) {
                     $reason = $isDown ? ('HTTP ' . $code . ($err ? " ({$err})" : '')) : "SSL: {$sslStatus}";
@@ -885,7 +896,9 @@ final class HostingManagerService
                 return [
                     'status' => 'ok',
                     'php_version' => (string) ($agentData['php_version'] ?? ''),
+                    'app_commit' => (string) ($agentData['app_commit'] ?? ''),
                     'disk_free_gb' => isset($agentData['disk_free_gb']) ? round((float) $agentData['disk_free_gb'], 2) : null,
+                    'disk_total_gb' => isset($agentData['disk_total_gb']) ? round((float) $agentData['disk_total_gb'], 2) : null,
                     'total_db_mb' => round((float) ($agentData['total_db_mb'] ?? 0), 2),
                     'databases' => $dbMap,
                 ];
@@ -922,6 +935,11 @@ final class HostingManagerService
     }
 
     /**
+     * Only alert on:
+     * 1. Server Up / Down (kendala status)
+     * 2. Disk Full / Near Full (disk server atau kuota DB 2 GB penuh)
+     * 3. Server Updated (versi PHP atau commit server baru saja diperbarui)
+     *
      * @param array<string, mixed> $prev
      * @param array<string, mixed> $curr
      * @return array<int, string>
@@ -932,13 +950,14 @@ final class HostingManagerService
         $prevStatus = (string) ($prev['status'] ?? 'ok');
         $currStatus = (string) ($curr['status'] ?? 'ok');
 
+        // 1. Server Up / Down
         if ($prevStatus !== $currStatus) {
             if ($currStatus === 'error') {
                 $err = htmlspecialchars((string) ($curr['error'] ?? 'Tidak merespons'));
-                $changes[] = "🔴 <b>Status Hosting Bermasalah:</b> <code>{$err}</code>";
+                $changes[] = "🔴 <b>Kendala Server (DOWN):</b> <code>{$err}</code>";
                 return $changes;
             }
-            $changes[] = '🟢 <b>Hosting Kembali Online!</b>';
+            $changes[] = '🟢 <b>Server Kembali Online (UP)!</b>';
             return $changes;
         }
 
@@ -946,51 +965,51 @@ final class HostingManagerService
             return [];
         }
 
+        // 2. Server Baru Saja Diperbarui (PHP version atau app commit)
         $prevPhp = (string) ($prev['php_version'] ?? '');
         $currPhp = (string) ($curr['php_version'] ?? '');
         if ($prevPhp !== '' && $currPhp !== '' && $prevPhp !== $currPhp) {
-            $changes[] = '🐘 <b>Versi PHP berubah:</b> <code>' . htmlspecialchars($prevPhp) . '</code> ➜ <code>' . htmlspecialchars($currPhp) . '</code>';
+            $changes[] = '🔄 <b>Server Baru Saja Diperbarui (PHP):</b> <code>' . htmlspecialchars($prevPhp) . '</code> ➜ <code>' . htmlspecialchars($currPhp) . '</code>';
         }
 
-        $prevDbs = is_array($prev['databases'] ?? null) ? $prev['databases'] : [];
-        $currDbs = is_array($curr['databases'] ?? null) ? $curr['databases'] : [];
-
-        foreach ($currDbs as $name => $info) {
-            $safeName = htmlspecialchars((string) $name);
-            if (!isset($prevDbs[$name])) {
-                $changes[] = sprintf('🆕 <b>Database baru:</b> <code>%s</code> (%d tabel, %.2f MB)', $safeName, (int) ($info['tables'] ?? 0), (float) ($info['size_mb'] ?? 0));
-                continue;
-            }
-
-            $oldTables = (int) ($prevDbs[$name]['tables'] ?? 0);
-            $newTables = (int) ($info['tables'] ?? 0);
-            if ($oldTables !== $newTables) {
-                $changes[] = sprintf('🗄️ <b>Update tabel</b> <code>%s</code>: %d ➜ %d tabel', $safeName, $oldTables, $newTables);
-            }
-
-            $oldSize = (float) ($prevDbs[$name]['size_mb'] ?? 0);
-            $newSize = (float) ($info['size_mb'] ?? 0);
-            if (abs($newSize - $oldSize) >= 5.0) {
-                $changes[] = sprintf('📈 <b>Ukuran DB</b> <code>%s</code>: %.2f MB ➜ %.2f MB', $safeName, $oldSize, $newSize);
-            }
+        $prevCommit = (string) ($prev['app_commit'] ?? '');
+        $currCommit = (string) ($curr['app_commit'] ?? '');
+        if ($prevCommit !== '' && $currCommit !== '' && $prevCommit !== $currCommit) {
+            $changes[] = '🔄 <b>Server Baru Saja Diperbarui (Kode):</b> <code>' . htmlspecialchars($prevCommit) . '</code> ➜ <code>' . htmlspecialchars($currCommit) . '</code>';
         }
 
-        foreach ($prevDbs as $name => $_info) {
-            if (!isset($currDbs[$name])) {
-                $changes[] = '🗑️ <b>Database dihapus:</b> <code>' . htmlspecialchars((string) $name) . '</code>';
+        // 3. Disk Penuh Saja (Server disk >= 90% atau <= 5 GB bebas, atau DB >= 90% dari kuota 2 GB)
+        $isDiskFull = static function (array $snap): bool {
+            $free = $snap['disk_free_gb'] ?? null;
+            $total = $snap['disk_total_gb'] ?? null;
+            if (!is_numeric($free)) {
+                return false;
             }
+            $freeGb = (float) $free;
+            if ($freeGb <= 5.0) {
+                return true;
+            }
+            if (is_numeric($total) && (float) $total > 0) {
+                return (($freeGb / (float) $total) <= 0.10);
+            }
+            return false;
+        };
+
+        if ($isDiskFull($curr) && !$isDiskFull($prev)) {
+            $changes[] = sprintf(
+                '🚨 <b>Disk Hosting Penuh / Hampir Habis!</b> Sisa: <code>%.2f GB</code>',
+                (float) ($curr['disk_free_gb'] ?? 0)
+            );
         }
 
         $prevTotalDb = (float) ($prev['total_db_mb'] ?? 0);
         $currTotalDb = (float) ($curr['total_db_mb'] ?? 0);
-        if ($currTotalDb >= ($quotaMb * 0.8) && $prevTotalDb < ($quotaMb * 0.8)) {
-            $changes[] = sprintf('⚠️ <b>Kuota DB >= 80%%:</b> <code>%.2f MB / %d MB (2 GB)</code>', $currTotalDb, $quotaMb);
-        }
-
-        $prevDisk = $prev['disk_free_gb'] ?? null;
-        $currDisk = $curr['disk_free_gb'] ?? null;
-        if (is_numeric($prevDisk) && is_numeric($currDisk) && abs((float) $currDisk - (float) $prevDisk) >= 5.0) {
-            $changes[] = sprintf('💾 <b>Disk bebas berubah:</b> <code>%.2f GB</code> ➜ <code>%.2f GB</code>', (float) $prevDisk, (float) $currDisk);
+        if ($currTotalDb >= ($quotaMb * 0.9) && $prevTotalDb < ($quotaMb * 0.9)) {
+            $changes[] = sprintf(
+                '🚨 <b>Disk Database Penuh!</b> Pemakaian: <code>%.2f MB / %d MB (2 GB)</code>',
+                $currTotalDb,
+                $quotaMb
+            );
         }
 
         return $changes;
