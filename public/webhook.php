@@ -84,7 +84,7 @@ try {
         $chatId = (int) ($cq['message']['chat']['id'] ?? 0);
         $userId = (int) ($cq['from']['id'] ?? 0);
         $data = (string) ($cq['data'] ?? '');
-        if ($chatId > 0 && $userId > 0 && $data !== '') {
+        if ($chatId !== 0 && $userId > 0 && $data !== '') {
             $res = $secretary->handleTelegramMessage(
                 $userId,
                 $chatId,
