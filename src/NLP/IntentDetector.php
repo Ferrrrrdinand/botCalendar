@@ -24,7 +24,6 @@ final class IntentDetector
     public const CHECK_TASKS = 'CHECK_TASKS';
     public const COMPLETE_TASK = 'COMPLETE_TASK';
     public const CHECK_CLASSES = 'CHECK_CLASSES';
-    public const MANAGE_SERVER = 'MANAGE_SERVER';
     public const DAILY_SUMMARY = 'DAILY_SUMMARY';
     public const MANAGE_NOTES = 'MANAGE_NOTES';
     public const FINANCE = 'FINANCE';
@@ -92,9 +91,6 @@ final class IntentDetector
         }
         if (preg_match('/^\/(kuliah(_today|_all)?|classes)\b/u', $raw) || str_contains($raw, '🎓 kuliah')) {
             return self::CHECK_CLASSES;
-        }
-        if (preg_match('/^\/server(_\w+)?\b/u', $raw) || str_contains($raw, '🖥️ server')) {
-            return self::MANAGE_SERVER;
         }
         if (preg_match('/^\/(summary|stats|ringkasan)\b/u', $raw) || str_contains($raw, '📊 ringkasan')) {
             return self::DAILY_SUMMARY;

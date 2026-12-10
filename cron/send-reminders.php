@@ -132,23 +132,6 @@ if ($hhmm >= '06:55' && $hhmm <= '07:15') {
     }
 }
 
-// Hosting & Website/SSL Alert Monitor (every 5 minutes)
-$alertsSent = 0;
-if ((int) $now->format('i') % 5 === 0) {
-    try {
-        $hostingManager = new \App\Service\HostingManagerService(
-            $pdo,
-            $telegram,
-            $container->googleCalendar(),
-            (int) ($config['telegram']['admin_telegram_id'] ?? 0),
-            $config['app']['timezone']
-        );
-        $alertsSent = $hostingManager->runAlertMonitor();
-    } catch (Throwable $e) {
-        error_log('[Cron Hosting Alert Error] ' . $e->getMessage());
-    }
-}
-
 if (PHP_SAPI === 'cli') {
-    echo sprintf("[%s] Reminders sent: %d | Briefings: %d | Hosting alerts: %d | Expired contexts purged: %d\n", $nowStr, $sentCount, $briefingSent, $alertsSent, $purged);
+    echo sprintf("[%s] Reminders sent: %d | Briefings: %d | Expired contexts purged: %d\n", $nowStr, $sentCount, $briefingSent, $purged);
 }

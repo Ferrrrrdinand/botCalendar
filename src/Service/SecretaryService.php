@@ -26,7 +26,7 @@ final class SecretaryService
     private DateTimeZone $timezone;
     private OcrService $ocr;
     private ClassScheduleImageParser $imageParser;
-    private ?HostingManagerService $hostingManager;
+    private int $adminTelegramId;
     private ?NoteRepository $noteRepo;
     private ?TransactionRepository $transactionRepo;
     private ?IcsSyncService $icsSync;
@@ -50,7 +50,7 @@ final class SecretaryService
         string $timezone = 'Asia/Jakarta',
         ?OcrService $ocr = null,
         ?ClassScheduleImageParser $imageParser = null,
-        ?HostingManagerService $hostingManager = null,
+        int $adminTelegramId = 0,
         ?NoteRepository $noteRepo = null,
         ?TransactionRepository $transactionRepo = null,
         ?IcsSyncService $icsSync = null
@@ -58,7 +58,7 @@ final class SecretaryService
         $this->timezone = new DateTimeZone($timezone);
         $this->ocr = $ocr ?? new OcrService();
         $this->imageParser = $imageParser ?? new ClassScheduleImageParser($timezone);
-        $this->hostingManager = $hostingManager;
+        $this->adminTelegramId = $adminTelegramId;
         $this->noteRepo = $noteRepo;
         $this->transactionRepo = $transactionRepo;
         $this->icsSync = $icsSync;
@@ -122,10 +122,7 @@ final class SecretaryService
     {
         $tgId = (int) ($user['telegram_user_id'] ?? 0);
         $role = (string) ($user['role'] ?? 'user');
-        if ($this->hostingManager !== null) {
-            return $this->hostingManager->isAuthorized($tgId, $role);
-        }
-        return $role === 'owner';
+        return $role === 'owner' || ($this->adminTelegramId > 0 && $tgId === $this->adminTelegramId);
     }
 
     /**
@@ -225,7 +222,7 @@ final class SecretaryService
         $now = new DateTimeImmutable('now', $this->timezone);
 
         $isMenuAction = str_starts_with(trim($text), '/')
-            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷🖥️📊📒💰]/u', trim($text)) === 1;
+            || preg_match('/^[📅📆🗓️📝🎓⚠️➕☁️❓🔍📷📊📒💰]/u', trim($text)) === 1;
 
         if (str_contains(mb_strtolower($text), 'scan kuliah')) {
             $this->contextManager->clear($userId, $chatId);
@@ -321,7 +318,6 @@ final class SecretaryService
             IntentDetector::CHECK_TASKS => $this->handleCheckTasks($userId, $now),
             IntentDetector::COMPLETE_TASK => $this->handleCompleteTask($user, $entities),
             IntentDetector::CHECK_CLASSES => $this->handleCheckClasses($userId, $now, $rawText),
-            IntentDetector::MANAGE_SERVER => $this->handleManageServer($user, $rawText),
             IntentDetector::DAILY_SUMMARY => $this->handleDailySummary($user, $now),
             IntentDetector::MANAGE_NOTES => $this->handleManageNotes($userId, $rawText),
             IntentDetector::FINANCE => $this->handleFinance($user, $rawText, $now, $entities),
@@ -852,41 +848,6 @@ final class SecretaryService
         }
 
         return $this->formatScheduleList("🎓 <b>Kuliah Besok ({$dateLabel})</b>", $items, false);
-    }
-
-    /**
-     * @param array<string, mixed> $user
-     */
-    private function handleManageServer(array $user, string $rawText): string
-    {
-        if ($this->hostingManager === null) {
-            return '⚠️ Layanan manajemen server belum diaktifkan.';
-        }
-
-        $tgId = (int) ($user['telegram_user_id'] ?? 0);
-        $role = (string) ($user['role'] ?? 'user');
-        if (!$this->hostingManager->isAuthorized($tgId, $role)) {
-            return $this->hostingManager->getUnauthorizedMessage($tgId);
-        }
-
-        $this->lastReplyMarkup = TelegramKeyboard::serverPanelInlineKeyboard();
-        $cmd = mb_strtolower(trim($rawText));
-
-        return match ($cmd) {
-            '/server_hosts' => $this->hostingManager->checkAllCpanelHosts(),
-            '/server_webs' => $this->hostingManager->checkAllWebsites(),
-            '/server_status' => $this->hostingManager->getServerStatus(),
-            '/server_db' => $this->hostingManager->getDatabaseStats(),
-            '/server_pull' => $this->hostingManager->pullUpdates(),
-            '/server_activity' => $this->hostingManager->getActivityLogs(),
-            '/server_logs' => $this->hostingManager->getErrorLogs(),
-            '/server_cron' => $this->hostingManager->runCronNow(),
-            '/server_clean' => $this->hostingManager->cleanupDatabase(),
-            '/server_backup' => $this->hostingManager->sendDatabaseBackup((int) ($user['chat_id'] ?: $tgId)),
-            '/server_broadcast' => $this->hostingManager->broadcastUpdateToAllChats(),
-            '/server_users' => $this->hostingManager->listUsers(),
-            default => $this->hostingManager->getServerStatus() . "\n\n<i>Pilih aksi manajemen server &amp; multi-hosting pada tombol di bawah ini:</i>",
-        };
     }
 
     private function handleConnectGoogle(int $userId): string

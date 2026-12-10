@@ -19,11 +19,8 @@ final class TelegramKeyboard
         $lastRow = [
             ['text' => '🔍 Cari'],
             ['text' => '☁️ Sync Google'],
+            ['text' => '❓ Menu'],
         ];
-        if ($isOwner) {
-            $lastRow[] = ['text' => '🖥️ Server'];
-        }
-        $lastRow[] = ['text' => '❓ Menu'];
 
         return [
             'keyboard' => [
@@ -64,9 +61,6 @@ final class TelegramKeyboard
             ['text' => '🔗 Hubungkan Google', 'callback_data' => '/connect'],
             ['text' => '☁️ Sync Kalender', 'callback_data' => '/sync'],
         ];
-        if ($isOwner) {
-            $lastRow[] = ['text' => '🖥️ Panel Server', 'callback_data' => '/server'];
-        }
 
         return [
             'inline_keyboard' => [
@@ -90,45 +84,6 @@ final class TelegramKeyboard
                     ['text' => '💰 Keuangan', 'callback_data' => '/keuangan'],
                 ],
                 $lastRow,
-            ],
-        ];
-    }
-
-    /**
-     * Admin-only Hosting & Server Management inline buttons.
-     *
-     * @return array<string, mixed>
-     */
-    public static function serverPanelInlineKeyboard(): array
-    {
-        return [
-            'inline_keyboard' => [
-                [
-                    ['text' => '🏢 Semua Hosting', 'callback_data' => '/server_hosts'],
-                    ['text' => '🌐 Cek Semua Web', 'callback_data' => '/server_webs'],
-                ],
-                [
-                    ['text' => '📊 Status Lokal', 'callback_data' => '/server_status'],
-                    ['text' => '🗄️ Cek Database', 'callback_data' => '/server_db'],
-                ],
-                [
-                    ['text' => '🔄 Update Bot (Git Pull)', 'callback_data' => '/server_pull'],
-                    ['text' => '📋 Activity Log', 'callback_data' => '/server_activity'],
-                    ['text' => '📜 Error Log', 'callback_data' => '/server_logs'],
-                ],
-                [
-                    ['text' => '⚡ Jalankan Cron', 'callback_data' => '/server_cron'],
-                    ['text' => '🧹 Bersihkan DB', 'callback_data' => '/server_clean'],
-                ],
-                [
-                    ['text' => '📦 Backup DB', 'callback_data' => '/server_backup'],
-                    ['text' => '📢 Update Semua Chat', 'callback_data' => '/server_broadcast'],
-                    ['text' => '👥 Daftar User', 'callback_data' => '/server_users'],
-                ],
-                [
-                    ['text' => '🎓 Sync ILMU2', 'callback_data' => '/ilmu_sync'],
-                    ['text' => '❓ Menu Utama', 'callback_data' => '/help'],
-                ],
             ],
         ];
     }

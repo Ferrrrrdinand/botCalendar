@@ -17,7 +17,6 @@ use App\Repository\TransactionRepository;
 use App\Repository\UserRepository;
 use App\Service\ContextManager;
 use App\Service\GoogleCalendarService;
-use App\Service\HostingManagerService;
 use App\Service\IcsSyncService;
 use App\Service\OcrService;
 use App\Service\SecretaryService;
@@ -89,13 +88,6 @@ final class Container
         );
 
         $googleCalendar = $this->googleCalendar();
-        $hostingManager = new HostingManagerService(
-            $pdo,
-            $this->telegram(),
-            $googleCalendar,
-            (int) ($this->config['telegram']['admin_telegram_id'] ?? 0),
-            $tz
-        );
 
         $sec = new SecretaryService(
             $pdo,
@@ -110,7 +102,7 @@ final class Container
             $tz,
             new OcrService((string) ($this->config['ocr']['ocr_space_api_key'] ?? 'helloworld')),
             new ClassScheduleImageParser($tz),
-            $hostingManager,
+            (int) ($this->config['telegram']['admin_telegram_id'] ?? 0),
             new NoteRepository($pdo),
             new TransactionRepository($pdo),
             new IcsSyncService($tz)

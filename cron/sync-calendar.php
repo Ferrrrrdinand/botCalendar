@@ -101,17 +101,3 @@ try {
 } catch (Throwable $e) {
     error_log('[Cron ILMU2 Error] ' . $e->getMessage());
 }
-
-// Run Website & SSL Down Alert Monitor
-$hostingManager = new \App\Service\HostingManagerService(
-    $pdo,
-    $container->telegram(),
-    $googleCalendar,
-    (int) ($container->config()['telegram']['admin_telegram_id'] ?? 0),
-    $container->config()['app']['timezone']
-);
-$alerts = $hostingManager->runAlertMonitor();
-
-if (PHP_SAPI === 'cli') {
-    echo sprintf("[%s] Website/SSL Alerts sent: %d\n", date('Y-m-d H:i:s'), $alerts);
-}
