@@ -132,6 +132,16 @@ if ($hhmm >= '06:55' && $hhmm <= '07:15') {
     }
 }
 
+// Auto-purge class schedules from past 6-month semesters (Jan-Jun / Jul-Dec) once per hour
+if ((int) $now->format('i') === 0) {
+    try {
+        $scheduleRepo = new \App\Repository\ScheduleRepository($pdo);
+        $scheduleRepo->purgeExpiredSemesterClasses($now->format('Y-m-d'));
+    } catch (Throwable $e) {
+        error_log('[Cron Semester Purge Error] ' . $e->getMessage());
+    }
+}
+
 // Auto-sync ILMU2 (.ics) tasks every 1 minute and notify Telegram on new/updated tasks
 $ilmuResult = ['imported' => 0, 'updated' => 0, 'notified' => 0];
 try {

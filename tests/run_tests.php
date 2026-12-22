@@ -229,5 +229,11 @@ assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/kick', $ref)['inten
 assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/invite', $ref)['intent'], 'Group: /invite');
 assertSameValue(IntentDetector::GROUP_ADMIN, $nlp->analyze('/admins', $ref)['intent'], 'Group: /admins');
 
+// 15. 6-month semester class schedule cycle (Jan-Jun / Jul-Dec)
+$janStart = new DateTimeImmutable('2026-01-05', new DateTimeZone('Asia/Jakarta'));
+assertSameValue(26, \App\Service\SecretaryService::calculateSemesterOccurrences($janStart), 'Class semester Jan-Jun occurrences');
+$julStart = new DateTimeImmutable('2026-07-06', new DateTimeZone('Asia/Jakarta'));
+assertSameValue(26, \App\Service\SecretaryService::calculateSemesterOccurrences($julStart), 'Class semester Jul-Dec occurrences');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

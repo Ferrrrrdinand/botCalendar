@@ -204,7 +204,7 @@ final class SecretaryService
         }
 
         $syncInfo = !empty($user['google_connected'])
-            ? "\n\n☁️ {$syncedCount}/" . count($entries) . ' mata kuliah tersinkron ke Google Calendar (berulang 16 minggu).'
+            ? "\n\n☁️ {$syncedCount}/" . count($entries) . ' mata kuliah tersinkron ke Google Calendar (berulang 1 semester: Jan–Jun / Jul–Des).'
             : "\n\n<i>Ketik /connect jika ingin menyinkronkan ke Google Calendar.</i>";
 
         return '📷✅ <b>Berhasil Membaca ' . count($entries) . " Jadwal Kuliah dari Foto!</b>\n\n"
@@ -339,6 +339,30 @@ final class SecretaryService
     }
 
     /**
+     * Calculate weekly class occurrences from $baseDate until the end of the current 6-month semester
+     * (Jan-Jun ends June 30; Jul-Dec ends December 31).
+     */
+    public static function calculateSemesterOccurrences(DateTimeImmutable $baseDate): int
+    {
+        $year = $baseDate->format('Y');
+        $month = (int) $baseDate->format('n');
+        $semesterEnd = $month <= 6
+            ? $baseDate->setDate((int) $year, 6, 30)
+            : $baseDate->setDate((int) $year, 12, 31);
+
+        $count = 0;
+        while (true) {
+            $occ = $baseDate->modify("+{$count} weeks");
+            if ($occ > $semesterEnd) {
+                break;
+            }
+            $count++;
+        }
+
+        return max(1, $count);
+    }
+
+    /**
      * @param array<string, mixed> $user
      * @param array<string, mixed> $entities
      */
@@ -349,14 +373,14 @@ final class SecretaryService
         $category = (string) ($entities['category'] ?? 'schedule');
         $recurrenceType = (string) ($entities['recurrence_type'] ?? (!empty($entities['is_recurring']) ? 'weekly' : 'none'));
         $isRecurring = $recurrenceType !== 'none';
+        $date = (string) $entities['event_date'];
+        $baseDateForCount = new DateTimeImmutable($date, $this->timezone);
         $recurrenceCount = match ($recurrenceType) {
             'daily' => 14,
             'monthly' => 6,
-            'weekly' => $category === 'class' ? 16 : 8,
+            'weekly' => $category === 'class' ? self::calculateSemesterOccurrences($baseDateForCount) : 8,
             default => 1,
         };
-
-        $date = (string) $entities['event_date'];
         $startTime = (string) ($entities['start_time'] ?: ($category === 'task' ? '23:59:00' : '09:00:00'));
         $defaultDur = $category === 'task' ? 15 : ($isReminderOnly ? 15 : $this->defaultDurationMinutes);
         $duration = (int) ($entities['duration_minutes'] ?: $defaultDur);

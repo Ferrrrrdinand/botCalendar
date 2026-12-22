@@ -404,4 +404,34 @@ final class ScheduleRepository
         $stmt->execute(['user_id' => $userId]);
         return $stmt->fetchAll();
     }
+
+    /**
+     * Cancel class schedules from previous 6-month semesters (Jan-Jun vs Jul-Dec)
+     * and remove their unsent reminders.
+     */
+    public function purgeExpiredSemesterClasses(string $currentDate): int
+    {
+        $dt = new \DateTimeImmutable($currentDate);
+        $year = $dt->format('Y');
+        $month = (int) $dt->format('n');
+        $semesterStart = $month <= 6 ? "{$year}-01-01" : "{$year}-07-01";
+
+        $stmt = $this->pdo->prepare(
+            "UPDATE schedules
+             SET status = 'cancelled', updated_at = NOW()
+             WHERE category = 'class' AND status = 'active' AND event_date < :semester_start"
+        );
+        $stmt->execute(['semester_start' => $semesterStart]);
+        $affected = $stmt->rowCount();
+
+        if ($affected > 0) {
+            $this->pdo->exec(
+                "DELETE r FROM reminders r
+                 INNER JOIN schedules s ON s.id = r.schedule_id
+                 WHERE s.category = 'class' AND s.status = 'cancelled' AND r.is_sent = 0"
+            );
+        }
+
+        return $affected;
+    }
 }
