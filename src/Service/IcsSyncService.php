@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\Service;
 
+use App\Repository\ReminderRepository;
+use App\Repository\ScheduleRepository;
 use DateTimeImmutable;
 use DateTimeZone;
+use PDO;
 use RuntimeException;
+use Throwable;
 
 /**
  * Parses Moodle / ILMU2 iCalendar (.ics) export URLs into task deadlines.
@@ -118,6 +122,121 @@ final class IcsSyncService
         }
 
         return $events;
+    }
+
+    /**
+     * Sync ILMU2 (.ics) tasks for all configured users, update changed deadlines,
+     * and send Telegram notifications whenever tasks are added or updated.
+     *
+     * @return array{imported: int, updated: int, notified: int}
+     */
+    public function syncAllUsers(PDO $pdo, TelegramClient $telegram, ?DateTimeImmutable $reference = null): array
+    {
+        $now = $reference ?? new DateTimeImmutable('now', $this->timezone);
+        $today = $now->format('Y-m-d');
+        $scheduleRepo = new ScheduleRepository($pdo);
+        $reminderRepo = new ReminderRepository($pdo);
+
+        $imported = 0;
+        $updated = 0;
+        $notified = 0;
+
+        $ilmuUsers = $pdo->query("SELECT * FROM users WHERE ilmu_ics_url IS NOT NULL AND ilmu_ics_url != ''")->fetchAll();
+        foreach ($ilmuUsers as $iu) {
+            $uid = (int) $iu['id'];
+            try {
+                $events = $this->fetchEvents((string) $iu['ilmu_ics_url']);
+                $newTasks = [];
+                $updatedTasks = [];
+
+                foreach ($events as $ev) {
+                    $existing = $scheduleRepo->findByIlmuUid($uid, $ev['uid']);
+                    $evStart = new DateTimeImmutable("{$ev['event_date']} {$ev['start_time']}", $this->timezone);
+                    $remTimes = [];
+                    foreach (['-1 day', '-5 hours'] as $off) {
+                        $rat = $evStart->modify($off);
+                        if ($rat > $now) {
+                            $remTimes[] = $rat->format('Y-m-d H:i:s');
+                        }
+                    }
+
+                    if ($existing === null) {
+                        if ($ev['event_date'] < $today) {
+                            continue;
+                        }
+                        $sid = $scheduleRepo->create([
+                            'user_id' => $uid,
+                            'title' => $ev['title'],
+                            'category' => 'task',
+                            'description' => trim(($ev['description'] ?? '') . "\n[ILMU:" . $ev['uid'] . ']'),
+                            'location' => 'ILMU2 UPN Jatim',
+                            'event_date' => $ev['event_date'],
+                            'start_time' => $ev['start_time'],
+                            'end_time' => $ev['end_time'],
+                            'duration_minutes' => 15,
+                            'reminder_minutes' => 60,
+                            'sync_status' => !empty($iu['google_connected']) ? 'pending_sync' : 'local_only',
+                            'status' => 'active',
+                        ]);
+                        foreach ($remTimes as $rt) {
+                            $reminderRepo->create($sid, $uid, $rt);
+                        }
+                        $imported++;
+                        $newTasks[] = '• <b>' . htmlspecialchars($ev['title']) . "</b>\n   ⏰ Deadline: <code>{$ev['event_date']} " . substr($ev['start_time'], 0, 5) . ' WIB</code>';
+                        continue;
+                    }
+
+                    if (($existing['status'] ?? 'active') === 'cancelled') {
+                        continue;
+                    }
+
+                    $titleChanged = (string) $existing['title'] !== $ev['title'];
+                    $dateChanged = (string) $existing['event_date'] !== $ev['event_date'];
+                    $timeChanged = substr((string) $existing['start_time'], 0, 5) !== substr($ev['start_time'], 0, 5);
+
+                    if ($titleChanged || $dateChanged || $timeChanged) {
+                        $scheduleRepo->update((int) $existing['id'], $uid, [
+                            'title' => $ev['title'],
+                            'event_date' => $ev['event_date'],
+                            'start_time' => $ev['start_time'],
+                            'end_time' => $ev['end_time'],
+                            'sync_status' => !empty($iu['google_connected']) ? 'pending_sync' : 'local_only',
+                        ]);
+                        $reminderRepo->replaceMultipleForSchedule((int) $existing['id'], $uid, $remTimes);
+                        $updated++;
+                        $oldDeadline = $existing['event_date'] . ' ' . substr((string) $existing['start_time'], 0, 5);
+                        $newDeadline = $ev['event_date'] . ' ' . substr($ev['start_time'], 0, 5);
+                        $updatedTasks[] = '• <b>' . htmlspecialchars($ev['title']) . "</b>\n   🔄 <code>{$oldDeadline}</code> ➜ <code>{$newDeadline} WIB</code>";
+                    }
+                }
+
+                if (($newTasks !== [] || $updatedTasks !== []) && !empty($iu['chat_id'])) {
+                    $parts = [];
+                    if ($newTasks !== []) {
+                        $parts[] = "🆕 <b>Tugas Baru (" . count($newTasks) . "):</b>\n" . implode("\n", $newTasks);
+                    }
+                    if ($updatedTasks !== []) {
+                        $parts[] = "✏️ <b>Tugas Diperbarui (" . count($updatedTasks) . "):</b>\n" . implode("\n", $updatedTasks);
+                    }
+                    $msg = ResponseFormatter::card(
+                        '🎓 <b>Update Tugas dari ILMU2!</b>',
+                        implode("\n\n", $parts),
+                        'Pengingat otomatis diset H-1 hari & H-5 jam sebelum deadline'
+                    );
+                    $telegram->sendMessage(
+                        (int) $iu['chat_id'],
+                        $msg,
+                        'HTML',
+                        TelegramKeyboard::tasksInlineKeyboard($scheduleRepo->findByCategory($uid, 'task', $today, 10))
+                    );
+                    $notified++;
+                }
+            } catch (Throwable $e) {
+                error_log('[Cron ILMU2 Sync Error] User ' . $uid . ': ' . $e->getMessage());
+            }
+        }
+
+        return ['imported' => $imported, 'updated' => $updated, 'notified' => $notified];
     }
 
     private function parseIcsDate(string $val): ?DateTimeImmutable

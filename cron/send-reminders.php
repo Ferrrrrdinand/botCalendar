@@ -132,6 +132,24 @@ if ($hhmm >= '06:55' && $hhmm <= '07:15') {
     }
 }
 
+// Auto-sync ILMU2 (.ics) tasks every 1 minute and notify Telegram on new/updated tasks
+$ilmuResult = ['imported' => 0, 'updated' => 0, 'notified' => 0];
+try {
+    $icsSync = new \App\Service\IcsSyncService($config['app']['timezone']);
+    $ilmuResult = $icsSync->syncAllUsers($pdo, $telegram, $now);
+} catch (Throwable $e) {
+    error_log('[Cron ILMU2 Error] ' . $e->getMessage());
+}
+
 if (PHP_SAPI === 'cli') {
-    echo sprintf("[%s] Reminders sent: %d | Briefings: %d | Expired contexts purged: %d\n", $nowStr, $sentCount, $briefingSent, $purged);
+    echo sprintf(
+        "[%s] Reminders sent: %d | Briefings: %d | ILMU2 (+%d / ~%d / notif %d) | Expired contexts purged: %d\n",
+        $nowStr,
+        $sentCount,
+        $briefingSent,
+        $ilmuResult['imported'],
+        $ilmuResult['updated'],
+        $ilmuResult['notified'],
+        $purged
+    );
 }
