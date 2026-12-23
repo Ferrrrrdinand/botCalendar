@@ -285,6 +285,9 @@ final class GoogleCalendarService
         ]);
 
         if (empty($refreshed['access_token'])) {
+            if (($refreshed['error'] ?? '') === 'invalid_grant') {
+                $this->userRepo->setGoogleConnected($userId, false);
+            }
             return null;
         }
 
