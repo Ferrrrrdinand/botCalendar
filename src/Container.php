@@ -18,6 +18,7 @@ use App\Repository\UserRepository;
 use App\Service\ContextManager;
 use App\Service\GoogleCalendarService;
 use App\Service\IcsSyncService;
+use App\Service\LineClient;
 use App\Service\OcrService;
 use App\Service\SecretaryService;
 use App\Service\TelegramClient;
@@ -61,6 +62,15 @@ final class Container
         return new WhatsAppClient(
             (string) ($wa['access_token'] ?? ''),
             (string) ($wa['phone_number_id'] ?? '')
+        );
+    }
+
+    public function line(): LineClient
+    {
+        $line = $this->config['line'] ?? [];
+        return new LineClient(
+            (string) ($line['channel_access_token'] ?? ''),
+            (string) ($line['channel_secret'] ?? '')
         );
     }
 

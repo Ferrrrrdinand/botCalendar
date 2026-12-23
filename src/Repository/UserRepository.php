@@ -125,4 +125,40 @@ final class UserRepository
         $stmt->execute(['id' => $id]);
         return $stmt->fetch() ?: [];
     }
+
+    /**
+     * Find or create a user identified by LINE userId.
+     *
+     * @return array<string, mixed>
+     */
+    public function findOrCreateByLine(string $lineUserId, ?string $firstName = null): array
+    {
+        $stmt = $this->pdo->prepare('SELECT * FROM users WHERE line_user_id = :lid LIMIT 1');
+        $stmt->execute(['lid' => $lineUserId]);
+        $user = $stmt->fetch();
+
+        if ($user !== false) {
+            if ($firstName !== null && $firstName !== '' && empty($user['first_name'])) {
+                $upd = $this->pdo->prepare('UPDATE users SET first_name = :name WHERE id = :id');
+                $upd->execute(['name' => $firstName, 'id' => $user['id']]);
+                $user['first_name'] = $firstName;
+            }
+            return $user;
+        }
+
+        $insert = $this->pdo->prepare(
+            'INSERT INTO users (telegram_user_id, chat_id, line_user_id, first_name, timezone)
+             VALUES (NULL, 0, :lid, :first_name, :tz)'
+        );
+        $insert->execute([
+            'lid' => $lineUserId,
+            'first_name' => $firstName,
+            'tz' => 'Asia/Jakarta',
+        ]);
+
+        $id = (int) $this->pdo->lastInsertId();
+        $stmt = $this->pdo->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $stmt->execute(['id' => $id]);
+        return $stmt->fetch() ?: [];
+    }
 }

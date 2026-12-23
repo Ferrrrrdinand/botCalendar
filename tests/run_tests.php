@@ -235,5 +235,14 @@ assertSameValue(26, \App\Service\SecretaryService::calculateSemesterOccurrences(
 $julStart = new DateTimeImmutable('2026-07-06', new DateTimeZone('Asia/Jakarta'));
 assertSameValue(26, \App\Service\SecretaryService::calculateSemesterOccurrences($julStart), 'Class semester Jul-Dec occurrences');
 
+// 16. LINE Messaging API client (signature & HTML conversion)
+$lineClient = new \App\Service\LineClient('dummy_token', 'my_channel_secret');
+assertSameValue(true, $lineClient->isConfigured(), 'LINE client configured');
+$rawLineBody = '{"events":[]}';
+$validLineSig = base64_encode(hash_hmac('sha256', $rawLineBody, 'my_channel_secret', true));
+assertSameValue(true, $lineClient->verifySignature($rawLineBody, $validLineSig), 'LINE valid signature');
+assertSameValue(false, $lineClient->verifySignature($rawLineBody, 'bad_sig'), 'LINE invalid signature');
+assertSameValue("Jadwal Besok\n• Rapat", \App\Service\LineClient::htmlToPlainText("<b>Jadwal Besok</b><br>• Rapat"), 'LINE HTML to plain text');
+
 echo "\nTests completed: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

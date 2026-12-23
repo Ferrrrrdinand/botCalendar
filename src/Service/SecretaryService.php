@@ -136,6 +136,16 @@ final class SecretaryService
     }
 
     /**
+     * Process an incoming text message from LINE Messaging API.
+     */
+    public function handleLineMessage(string $lineUserId, ?string $firstName, string $text): string
+    {
+        $user = $this->userRepo->findOrCreateByLine($lineUserId, $firstName);
+        $chatId = (int) ($user['chat_id'] ?? 0);
+        return $this->processUserMessage($user, $chatId, $text);
+    }
+
+    /**
      * Extract and save recurring class schedules from an uploaded schedule photo (OCR + Rule-Based Parser).
      */
     public function handleClassSchedulePhoto(

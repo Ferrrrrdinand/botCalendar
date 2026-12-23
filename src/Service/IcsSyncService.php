@@ -130,7 +130,7 @@ final class IcsSyncService
      *
      * @return array{imported: int, updated: int, notified: int}
      */
-    public function syncAllUsers(PDO $pdo, TelegramClient $telegram, ?DateTimeImmutable $reference = null): array
+    public function syncAllUsers(PDO $pdo, TelegramClient $telegram, ?DateTimeImmutable $reference = null, ?LineClient $line = null): array
     {
         $now = $reference ?? new DateTimeImmutable('now', $this->timezone);
         $today = $now->format('Y-m-d');
@@ -210,7 +210,7 @@ final class IcsSyncService
                     }
                 }
 
-                if (($newTasks !== [] || $updatedTasks !== []) && !empty($iu['chat_id'])) {
+                if (($newTasks !== [] || $updatedTasks !== []) && (!empty($iu['chat_id']) || !empty($iu['line_user_id']))) {
                     $parts = [];
                     if ($newTasks !== []) {
                         $parts[] = "🆕 <b>Tugas Baru (" . count($newTasks) . "):</b>\n" . implode("\n", $newTasks);
@@ -223,12 +223,17 @@ final class IcsSyncService
                         implode("\n\n", $parts),
                         'Pengingat otomatis diset H-1 hari & H-5 jam sebelum deadline'
                     );
-                    $telegram->sendMessage(
-                        (int) $iu['chat_id'],
-                        $msg,
-                        'HTML',
-                        TelegramKeyboard::tasksInlineKeyboard($scheduleRepo->findByCategory($uid, 'task', $today, 10))
-                    );
+                    if (!empty($iu['chat_id'])) {
+                        $telegram->sendMessage(
+                            (int) $iu['chat_id'],
+                            $msg,
+                            'HTML',
+                            TelegramKeyboard::tasksInlineKeyboard($scheduleRepo->findByCategory($uid, 'task', $today, 10))
+                        );
+                    }
+                    if (!empty($iu['line_user_id']) && $line !== null && $line->isConfigured()) {
+                        $line->pushText((string) $iu['line_user_id'], $msg);
+                    }
                     $notified++;
                 }
             } catch (Throwable $e) {

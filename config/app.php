@@ -29,6 +29,10 @@ return [
         'verify_token' => getenv('WHATSAPP_VERIFY_TOKEN') ?: '',
         'app_secret' => getenv('WHATSAPP_APP_SECRET') ?: '',
     ],
+    'line' => [
+        'channel_access_token' => getenv('LINE_CHANNEL_ACCESS_TOKEN') ?: '',
+        'channel_secret' => getenv('LINE_CHANNEL_SECRET') ?: '',
+    ],
     'google' => [
         'client_id' => getenv('GOOGLE_CLIENT_ID') ?: '',
         'client_secret' => getenv('GOOGLE_CLIENT_SECRET') ?: '',

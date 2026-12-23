@@ -24,6 +24,7 @@ $reminderRepo = new ReminderRepository($pdo);
 $contextRepo = new ContextRepository($pdo);
 $telegram = $container->telegram();
 $whatsapp = $container->whatsapp();
+$line = $container->line();
 
 $dueReminders = $reminderRepo->findDueReminders($nowStr, 50);
 $sentCount = 0;
@@ -58,6 +59,10 @@ foreach ($dueReminders as $rem) {
         }
         if (!empty($rem['whatsapp_phone']) && $whatsapp->isConfigured()) {
             $whatsapp->sendTextMessage((string) $rem['whatsapp_phone'], $message);
+            $delivered = true;
+        }
+        if (!empty($rem['line_user_id']) && $line->isConfigured()) {
+            $line->pushText((string) $rem['line_user_id'], $message);
             $delivered = true;
         }
         if ($delivered) {
@@ -121,6 +126,10 @@ if ($hhmm >= '06:55' && $hhmm <= '07:15') {
                 $whatsapp->sendTextMessage((string) $u['whatsapp_phone'], $briefMsg);
                 $sent = true;
             }
+            if (!empty($u['line_user_id']) && $line->isConfigured()) {
+                $line->pushText((string) $u['line_user_id'], $briefMsg);
+                $sent = true;
+            }
             if ($sent) {
                 $pdo->prepare('UPDATE users SET last_briefing_date = :d WHERE id = :id')
                     ->execute(['d' => $today, 'id' => $uid]);
@@ -146,7 +155,7 @@ if ((int) $now->format('i') === 0) {
 $ilmuResult = ['imported' => 0, 'updated' => 0, 'notified' => 0];
 try {
     $icsSync = new \App\Service\IcsSyncService($config['app']['timezone']);
-    $ilmuResult = $icsSync->syncAllUsers($pdo, $telegram, $now);
+    $ilmuResult = $icsSync->syncAllUsers($pdo, $telegram, $now, $line);
 } catch (Throwable $e) {
     error_log('[Cron ILMU2 Error] ' . $e->getMessage());
 }
