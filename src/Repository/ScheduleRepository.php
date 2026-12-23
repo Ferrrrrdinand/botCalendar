@@ -397,6 +397,8 @@ final class ScheduleRepository
         $stmt = $this->pdo->prepare(
             "SELECT * FROM schedules
              WHERE user_id = :user_id
+               AND group_chat_id IS NULL
+               AND category != 'class'
                AND status = 'active'
                AND sync_status IN ('local_only', 'pending_sync', 'sync_failed')
              ORDER BY event_date ASC, start_time ASC"

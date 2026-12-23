@@ -420,11 +420,11 @@ final class SecretaryService
             'status' => 'active',
         ];
 
-        // Sync to Google Calendar once (only for personal schedules, never leak group schedules to personal GCal)
+        // Sync to Google Calendar once (only for personal non-class schedules, never leak group or class schedules to GCal)
         $googleEventId = null;
         $syncNote = '';
         $isGroupSchedule = !empty($user['active_group_chat_id']);
-        if (!empty($user['google_connected']) && !$isGroupSchedule) {
+        if (!empty($user['google_connected']) && !$isGroupSchedule && $category !== 'class') {
             try {
                 $googleEventId = $this->googleCalendar->upsertEvent($userId, $baseSchedule);
                 if ($googleEventId !== null) {
